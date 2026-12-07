@@ -1,0 +1,58 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: omnicam-app
+    restart: unless-stopped
+    environment:
+      PORT: "3001"
+      TURN_HOST: ${DOMAIN}
+      TURN_STATIC_AUTH_SECRET: ${TURN_SECRET}
+      TURN_CREDENTIAL_TTL: ${TURN_CREDENTIAL_TTL:-43200}
+    expose:
+      - "3001"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: omnicam-caddy
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  coturn:
+    image: coturn/coturn:latest
+    container_name: omnicam-coturn
+    restart: unless-stopped
+    network_mode: host
+    user: root
+    depends_on:
+      - caddy
+    environment:
+      DOMAIN: ${DOMAIN}
+      PUBLIC_IP: ${PUBLIC_IP}
+      PRIVATE_IP: ${PRIVATE_IP:-}
+      TURN_SECRET: ${TURN_SECRET}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49152}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-50500}
+    volumes:
+      - caddy_data:/caddy_data:ro
+      - ./deploy/coturn-entrypoint.sh:/deploy/coturn-entrypoint.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "tr -d '\\r' < /deploy/coturn-entrypoint.sh > /tmp/coturn-start.sh && exec /bin/sh /tmp/coturn-start.sh"
+
+volumes:
+  caddy_data:
+  caddy_config:

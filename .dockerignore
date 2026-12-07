@@ -1,0 +1,14 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+server/dist
+server/frontend
+.git
+.gitignore
+.env
+.env.local
+server/.env
+server/.env.local
+*.log
+docs

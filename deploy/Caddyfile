@@ -1,0 +1,9 @@
+{$DOMAIN} {
+    encode gzip zstd
+
+    reverse_proxy app:3001 {
+        # Giữ kết nối WebSocket (Socket.IO) ổn định
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+    }
+}
