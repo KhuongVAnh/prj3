@@ -310,6 +310,25 @@ async function runSignalingTest() {
     }
     console.log(`✓ Configured /api/ice-servers returned ${turnJson.iceServers.length} ICE servers (hasTurn=true, provider=custom)`);
 
+    process.env.TURN_HOST = 'prj3.duckdns.org';
+    process.env.TURN_STATIC_AUTH_SECRET = 'unit-test-coturn-secret';
+    const coturnRes = await fetch(`${url}/api/ice-servers`);
+    const coturnJson: any = await coturnRes.json();
+    delete process.env.TURN_HOST;
+    delete process.env.TURN_STATIC_AUTH_SECRET;
+
+    const coturnRelayEntry = (coturnJson.iceServers || []).find((s: any) => /^turns?:/i.test(String(s.urls)));
+    if (
+      !coturnRes.ok ||
+      coturnJson.hasTurn !== true ||
+      coturnJson.provider !== 'coturn' ||
+      !coturnRelayEntry?.username?.endsWith(':omnicam') ||
+      !coturnRelayEntry?.credential
+    ) {
+      throw new Error(`Unexpected Coturn HMAC /api/ice-servers response: ${JSON.stringify(coturnJson)}`);
+    }
+    console.log(`✓ Coturn HMAC /api/ice-servers generated time-limited credentials (${coturnRelayEntry.username})`);
+
     // -------------------------------------------------------------
     // [Test 11] Shared Whiteboard: 1-of-2 lock, co-drawing, undo isolation, disconnect release & persistence
     // -------------------------------------------------------------
