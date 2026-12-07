@@ -286,29 +286,59 @@ async function runSignalingTest() {
     host.disconnect();
 
     // -------------------------------------------------------------
-    // [Test 10] GET /api/ice-servers (STUN default & TURN env configuration)
+    // [Test 10] GET /api/ice-servers (STUN default & Cloudflare TURN API)
     // -------------------------------------------------------------
     console.log('[Test 10] Testing GET /api/ice-servers...');
+    delete process.env.CLOUDFLARE_TURN_KEY_ID;
+    delete process.env.CLOUDFLARE_TURN_API_TOKEN;
     const stunRes = await fetch(`${url}/api/ice-servers`);
     const stunJson: any = await stunRes.json();
-    if (!stunRes.ok || stunJson.hasTurn !== false || !Array.isArray(stunJson.iceServers) || stunJson.iceServers.length === 0) {
+    if (
+      !stunRes.ok ||
+      stunJson.hasTurn !== false ||
+      stunJson.provider !== 'stun-only' ||
+      !Array.isArray(stunJson.iceServers) ||
+      stunJson.iceServers.length === 0
+    ) {
       throw new Error(`Unexpected default /api/ice-servers response: ${JSON.stringify(stunJson)}`);
     }
     console.log(`✓ Default /api/ice-servers returned ${stunJson.iceServers.length} STUN servers (hasTurn=false)`);
 
-    process.env.TURN_URLS = 'turn:example.turn.server:443?transport=tcp,turns:example.turn.server:443?transport=tcp';
-    process.env.TURN_USERNAME = 'testuser';
-    process.env.TURN_CREDENTIAL = 'testpass';
-    const turnRes = await fetch(`${url}/api/ice-servers`);
-    const turnJson: any = await turnRes.json();
-    delete process.env.TURN_URLS;
-    delete process.env.TURN_USERNAME;
-    delete process.env.TURN_CREDENTIAL;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => {
+      if (typeof input === 'string' && input.includes('rtc.live.cloudflare.com')) {
+        return new Response(
+          JSON.stringify({
+            iceServers: [
+              {
+                urls: [
+                  'stun:stun.cloudflare.com:3478',
+                  'turn:turn.cloudflare.com:3478?transport=udp',
+                  'turns:turn.cloudflare.com:5349?transport=tcp'
+                ],
+                username: 'cf-temp-user',
+                credential: 'cf-temp-secret'
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
 
-    if (!turnRes.ok || turnJson.hasTurn !== true || turnJson.provider !== 'custom') {
-      throw new Error(`Unexpected TURN /api/ice-servers response: ${JSON.stringify(turnJson)}`);
+    process.env.CLOUDFLARE_TURN_KEY_ID = 'mock-cf-key-id';
+    process.env.CLOUDFLARE_TURN_API_TOKEN = 'mock-cf-api-token';
+    const turnRes = await originalFetch(`${url}/api/ice-servers`);
+    const turnJson: any = await turnRes.json();
+    globalThis.fetch = originalFetch;
+    delete process.env.CLOUDFLARE_TURN_KEY_ID;
+    delete process.env.CLOUDFLARE_TURN_API_TOKEN;
+
+    if (!turnRes.ok || turnJson.hasTurn !== true || turnJson.provider !== 'cloudflare') {
+      throw new Error(`Unexpected Cloudflare TURN /api/ice-servers response: ${JSON.stringify(turnJson)}`);
     }
-    console.log(`✓ Configured /api/ice-servers returned ${turnJson.iceServers.length} ICE servers (hasTurn=true, provider=custom)`);
+    console.log(`✓ Cloudflare TURN /api/ice-servers returned ${turnJson.iceServers.length} ICE servers (hasTurn=true, provider=cloudflare)`);
 
     // -------------------------------------------------------------
     // [Test 11] Shared Whiteboard: 1-of-2 lock, co-drawing, undo isolation, disconnect release & persistence
