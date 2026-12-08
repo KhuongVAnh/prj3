@@ -127,8 +127,11 @@ export function hasUnnegotiatedSender(pc: RTCPeerConnection): boolean {
 /**
  * Đối chiếu (Reconcile) danh sách metadata camera đối phương gửi qua Socket.IO
  * với danh sách RemoteCameraStream đang hiển thị trên giao diện:
- *  - Xóa bỏ các khung hình mà track đã kết thúc hoặc đối phương vừa tắt.
- *  - Cập nhật lại đúng tên nhãn ("Webcam chính", "Shared Screen"...) và loại camera cho từng ô video.
+ *  - Nếu đối phương báo đã tắt hết camera (`cameras.length === 0`) -> làm rỗng danh sách.
+ *  - Luôn loại bỏ các track đã kết thúc (`readyState === 'ended'`).
+ *  - Khi trình duyệt đổi `trackId`/`streamId` sau rollback hoặc tái sử dụng transceiver,
+ *    tuyệt đối KHÔNG xóa nhầm track đang `live` nếu số track sống <= số camera đối phương đang bật;
+ *    thay vào đó ghép tuần tự với metadata chưa được dùng để bảo toàn khung hình video.
  */
 export function reconcileRemoteCameras(
   prev: RemoteCameraStream[],
@@ -141,27 +144,53 @@ export function reconcileRemoteCameras(
   const activeTrackIds = new Set(cameras.map(c => c.trackId).filter(Boolean));
   const activeCameraIds = new Set(cameras.map(c => c.cameraId).filter(Boolean));
 
-  // Bước 1: Lọc bỏ các track đã ended hoặc không còn nằm trong danh sách metadata mới nhất
-  const filtered = prev.filter(rc => {
+  // Bước 1: Loại bỏ các track đã thực sự kết thúc (`ended`)
+  const liveTracks = prev.filter(rc => {
     const track = rc.stream.getVideoTracks()[0];
-    if (track && track.readyState === 'ended') return false;
-
-    const matches =
-      activeTrackIds.has(rc.id) ||
-      activeStreamIds.has(rc.stream.id) ||
-      activeCameraIds.has(rc.cameraId);
-
-    return matches || activeCameraIds.size === 0;
+    return !track || track.readyState !== 'ended';
   });
 
-  // Bước 2: Gắn lại đúng cameraId, label và type theo định danh thật trong SDP Unified Plan (msid)
-  return filtered.map(rc => {
-    const matched = cameras.find(
-      m =>
-        (m.trackId && m.trackId === rc.id) ||
-        (m.streamId && m.streamId === rc.stream.id) ||
-        (m.cameraId && m.cameraId === rc.cameraId)
+  // Bước 2: Nếu số track đang sống nhiều hơn số camera đối phương báo bật (đối phương vừa tắt bớt 1 cam)
+  // thì ưu tiên giữ lại các track khớp metadata (fallback giữ tối đa cameras.length track sống nếu ID không khớp)
+  const kept =
+    liveTracks.length > cameras.length
+      ? (() => {
+          const matched = liveTracks.filter(
+            rc =>
+              activeTrackIds.has(rc.id) ||
+              activeStreamIds.has(rc.stream.id) ||
+              activeCameraIds.has(rc.cameraId)
+          );
+          return matched.length > 0 ? matched.slice(0, cameras.length) : liveTracks.slice(0, cameras.length);
+        })()
+      : liveTracks;
+
+  // Bước 3: Gắn đúng cameraId, label và type (ưu tiên khớp định danh thật -> fallback ghép theo thứ tự chưa dùng)
+  const usedMetaIndices = new Set<number>();
+  const matchedMetaByIndex: Array<CameraMeta | undefined> = kept.map(rc => {
+    const idx = cameras.findIndex(
+      (m, i) =>
+        !usedMetaIndices.has(i) &&
+        ((m.trackId && m.trackId === rc.id) ||
+          (m.streamId && m.streamId === rc.stream.id) ||
+          (m.cameraId && m.cameraId === rc.cameraId))
     );
+    if (idx !== -1) {
+      usedMetaIndices.add(idx);
+      return cameras[idx];
+    }
+    return undefined;
+  });
+
+  return kept.map((rc, i) => {
+    let matched = matchedMetaByIndex[i];
+    if (!matched) {
+      const fallbackIdx = cameras.findIndex((_, idx) => !usedMetaIndices.has(idx));
+      if (fallbackIdx !== -1) {
+        usedMetaIndices.add(fallbackIdx);
+        matched = cameras[fallbackIdx];
+      }
+    }
 
     if (matched) {
       return {
