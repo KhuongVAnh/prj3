@@ -76,9 +76,15 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       : `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   );
   const isPoliteRef = useRef<boolean>(false);
-  const signalingQueueRef = useRef<Promise<void>>(Promise.resolve());     // Hàng đợi tuần tự duy nhất cho mọi thao tác PC/SDP
+  const signalingQueueRef = useRef<Promise<void>>(Promise.resolve());     // Hàng đợi FIFO duy nhất cho PC / Offer / Answer / ICE
   const ignoreOfferRef = useRef<boolean>(false);                          // Cờ Impolite đang bỏ qua Offer va chạm Glare
   const iceCandidateQueueRef = useRef<Array<{ epoch: number; candidate: RTCIceCandidateInit }>>([]); // ICE đến sớm trước Remote SDP
+  const pendingOfferRef = useRef<{
+    senderId: string;
+    offer: RTCSessionDescriptionInit;
+    camerasMeta?: CameraMeta[];
+    epoch?: number;
+  } | null>(null);                                                        // Giữ Offer đến sớm trước khi PC kịp khởi tạo
   const iceServersConfigRef = useRef<RTCConfiguration>(ICE_SERVERS);      // Cấu hình STUN/TURN từ /api/ice-servers
   const iceFetchPromiseRef = useRef<Promise<void> | null>(null);
   const pcSessionIdRef = useRef<number>(0);                               // Số thứ tự PC cục bộ (vô hiệu hóa callback từ PC đã đóng)
@@ -86,6 +92,8 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
   const relayStageRef = useRef<RelayStage>('all');                        // Tầng kết nối hiện tại: all -> relay-tls -> relay-all
   const reconnectRequestedEpochRef = useRef<number>(0);                   // Chống gửi lặp yêu cầu nâng tầng trong cùng 1 epoch
   const stallFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const politeGraceUntilRef = useRef<number>(0);                          // Polite nhường 1.5s cho Offer đầu tiên để tránh Glare
+  const politeGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLoggedDtlsStateRef = useRef<string | null>(null);
 
   /**
@@ -200,6 +208,22 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         stallFallbackTimerRef.current = null;
       }
     };
+
+    const clearPoliteGraceTimer = () => {
+      if (politeGraceTimerRef.current) {
+        clearTimeout(politeGraceTimerRef.current);
+        politeGraceTimerRef.current = null;
+      }
+    };
+
+    const clearAllTimers = () => {
+      clearStallTimer();
+      clearPoliteGraceTimer();
+    };
+
+    // Tham chiếu tới bộ điều phối tái đàm phán của RTCPeerConnection hiện tại
+    let resetPendingNegotiation: (() => void) | null = null;
+    let triggerNegotiationCheck: (() => void) | null = null;
 
     const stopRemoteAudioElement = () => {
       const elem = remoteAudioElemRef.current;
@@ -346,7 +370,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
       const sessionId = ++pcSessionIdRef.current;
       relayStageRef.current = stage;
-      clearStallTimer();
+      clearAllTimers();
 
       if (pcRef.current) {
         closePeerConnectionCleanly(pcRef.current, false);
@@ -356,7 +380,10 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       audioSenderRef.current = null;
       ignoreOfferRef.current = false;
       lastLoggedDtlsStateRef.current = null;
+      politeGraceUntilRef.current = isPoliteRef.current ? Date.now() + 1500 : 0;
       remotePinnedCameraIdRef.current = null;
+      resetPendingNegotiation = null;
+      triggerNegotiationCheck = null;
 
       if (iceFetchPromiseRef.current) {
         await iceFetchPromiseRef.current;
@@ -437,15 +464,69 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         );
       };
 
-      // Gộp các sự kiện onnegotiationneeded liên tiếp trong cùng một lượt chờ hàng đợi (chống xếp trùng)
+      // Cờ ghi nhớ nhu cầu tái đàm phán (addTrack/removeTrack/restartIce) nếu phát sinh lúc chưa 'stable'
+      let needsNegotiation = false;
       let negotiationQueued = false;
-      pc.onnegotiationneeded = () => {
-        if (!isCurrentSession(sessionId, epoch) || negotiationQueued) return;
+
+      /**
+       * Lên lịch gửi Offer nối tiếp vào hàng đợi FIFO duy nhất:
+       * - Nếu `markNeeded = true` (từ onnegotiationneeded): ghi nhớ chắc chắn cần gửi Offer kể cả lúc đang bận.
+       * - Nếu là Polite và chưa nhận Offer đầu từ Impolite: nhường tối đa 1.5s để tránh Glare 2 đầu.
+       * - Khi signalingState trở lại 'stable', tự động gửi nốt Offer nếu còn `needsNegotiation` hoặc track chưa đàm phán.
+       */
+      const scheduleNegotiation = (markNeeded: boolean) => {
+        if (!isCurrentSession(sessionId, epoch)) return;
+        if (markNeeded) needsNegotiation = true;
+        if (negotiationQueued) return;
         negotiationQueued = true;
+
         enqueueSignalingTask(async () => {
           negotiationQueued = false;
+          if (!isCurrentSession(sessionId, epoch)) return;
+
+          const shouldNegotiate = needsNegotiation || hasUnnegotiatedSender(pc);
+          if (!shouldNegotiate) return;
+
+          if (pc.signalingState !== 'stable') {
+            // Giữ nguyên needsNegotiation để chạy tiếp ngay khi signalingState quay về 'stable'
+            return;
+          }
+
+          if (isPoliteRef.current && !pc.remoteDescription) {
+            const remaining = politeGraceUntilRef.current - Date.now();
+            if (remaining > 0) {
+              if (!politeGraceTimerRef.current) {
+                politeGraceTimerRef.current = setTimeout(() => {
+                  politeGraceTimerRef.current = null;
+                  scheduleNegotiation(false);
+                }, remaining + 20);
+              }
+              return;
+            }
+          }
+
+          needsNegotiation = false;
           await createAndSendOffer(pc, sessionId, epoch);
         });
+      };
+
+      resetPendingNegotiation = () => {
+        needsNegotiation = false;
+      };
+      triggerNegotiationCheck = () => {
+        scheduleNegotiation(false);
+      };
+
+      pc.onnegotiationneeded = () => {
+        scheduleNegotiation(true);
+      };
+
+      // Dự phòng chắc chắn khi signalingState về 'stable' (sau Offer/Answer hoặc rollback)
+      pc.onsignalingstatechange = () => {
+        if (!isCurrentSession(sessionId, epoch)) return;
+        if (pc.signalingState === 'stable') {
+          scheduleNegotiation(false);
+        }
       };
 
       // Đón nhận luồng audio & từng luồng video camera đối phương gửi tới
@@ -559,6 +640,15 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           pc.createDataChannel('omnicam-ctrl');
         } catch (_) {}
       }
+
+      // Nếu có Offer đến sớm trước khi PC kịp khởi tạo xong (và đúng epoch) -> xử lý nối tiếp ngay
+      if (pendingOfferRef.current) {
+        const queued = pendingOfferRef.current;
+        pendingOfferRef.current = null;
+        if (queued.epoch === undefined || queued.epoch === epoch) {
+          handleIncomingOffer(queued.senderId, queued.offer, queued.camerasMeta, queued.epoch);
+        }
+      }
     };
 
     // ------------------------------------------------------------------------
@@ -634,6 +724,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           setPeerInfo(pInfo);
           remoteCameraMetaRef.current = peer.cameras || [];
           iceCandidateQueueRef.current = [];
+          pendingOfferRef.current = null;
           setRemoteCameras([]);
           enqueueSignalingTask(() => setupPeerConnection(undefined, nextEpoch, 'all'));
         }
@@ -677,6 +768,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         peerInfoRef.current = pInfo;
         setPeerInfo(pInfo);
         iceCandidateQueueRef.current = [];
+        pendingOfferRef.current = null;
         setRemoteCameras([]);
 
         enqueueSignalingTask(() => setupPeerConnection(undefined, nextEpoch, 'all'));
@@ -693,7 +785,12 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
      * Vì mọi bước `setLocalDescription` trước đó đã kết thúc trước khi task này chạy,
      * va chạm Glare đơn giản là `pc.signalingState !== 'stable'`.
      */
-    socketInstance.on('signal-offer', ({ senderId, offer, camerasMeta, epoch }) => {
+    const handleIncomingOffer = (
+      senderId: string,
+      offer: RTCSessionDescriptionInit,
+      camerasMeta?: CameraMeta[],
+      epoch?: number
+    ) => {
       enqueueSignalingTask(async () => {
         if (typeof epoch === 'number' && epoch !== activeEpochRef.current) {
           addDebugLog('WARN', `Bỏ qua signal-offer lệch epoch (got=${epoch}, active=${activeEpochRef.current})`);
@@ -701,7 +798,10 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         }
 
         const pc = pcRef.current;
-        if (!pc || pc.signalingState === 'closed') return;
+        if (!pc || pc.signalingState === 'closed') {
+          pendingOfferRef.current = { senderId, offer, camerasMeta, epoch };
+          return;
+        }
         const sessionId = pcSessionIdRef.current;
         const currentEpoch = activeEpochRef.current;
 
@@ -721,6 +821,12 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           `Nhận signal-offer từ ${senderId} (epoch=${currentEpoch}, collision=${offerCollision}, metas=${camerasMeta?.length ?? 0})`
         );
 
+        // Đã nhận được Offer từ đối phương -> hủy thời gian nhường Polite
+        politeGraceUntilRef.current = 0;
+        clearPoliteGraceTimer();
+        // Xóa cờ needsNegotiation cũ (track chưa khớp trong Answer sẽ được hasUnnegotiatedSender bắt lại ngay sau đó)
+        resetPendingNegotiation?.();
+
         // Nếu Polite đang ở 'have-local-offer', setRemoteDescription(offer) tự động implicit rollback về stable
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         if (!isCurrentSession(sessionId, currentEpoch)) return;
@@ -739,11 +845,15 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           });
         }
 
-        // Nếu máy này có camera/mic mới chưa có chiều gửi trong Answer vừa rồi -> gửi ngay Offer nối tiếp
-        if (isCurrentSession(sessionId, currentEpoch) && hasUnnegotiatedSender(pc)) {
-          await createAndSendOffer(pc, sessionId, currentEpoch);
+        // Nếu máy này còn camera/mic chưa được đàm phán trong Answer vừa rồi -> gửi Offer nối tiếp ngay
+        if (isCurrentSession(sessionId, currentEpoch)) {
+          triggerNegotiationCheck?.();
         }
       });
+    };
+
+    socketInstance.on('signal-offer', ({ senderId, offer, camerasMeta, epoch }) => {
+      handleIncomingOffer(senderId, offer, camerasMeta, epoch);
     });
 
     /**
@@ -774,32 +884,34 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         addDebugLog('INFO', `Đã nhận và áp dụng signal-answer (epoch=${currentEpoch})`);
         await flushIceCandidateQueue(pc, currentEpoch);
 
-        // Nếu người dùng vừa bật thêm camera trong lúc đang chờ Answer -> gửi Offer nối tiếp ngay
-        if (isCurrentSession(sessionId, currentEpoch) && hasUnnegotiatedSender(pc)) {
-          await createAndSendOffer(pc, sessionId, currentEpoch);
+        // Nếu người dùng vừa bật/tắt camera trong lúc đang chờ Answer -> gửi Offer nối tiếp ngay
+        if (isCurrentSession(sessionId, currentEpoch)) {
+          triggerNegotiationCheck?.();
         }
       });
     });
 
-    // Nhận ứng viên mạng ICE từ đối phương
-    socketInstance.on('signal-ice-candidate', async ({ candidate, epoch }) => {
+    // Nhận ứng viên mạng ICE từ đối phương (xếp chung hàng đợi FIFO với Offer/Answer để không bị race hay rơi gói)
+    socketInstance.on('signal-ice-candidate', ({ candidate, epoch }) => {
       if (!candidate) return;
-      if (typeof epoch === 'number' && epoch !== activeEpochRef.current) return;
-      if (ignoreOfferRef.current) return;
+      enqueueSignalingTask(async () => {
+        if (typeof epoch === 'number' && epoch !== activeEpochRef.current) return;
+        if (ignoreOfferRef.current) return;
 
-      const currentEpoch = activeEpochRef.current;
-      const pc = pcRef.current;
-      if (!pc || !pc.remoteDescription) {
-        iceCandidateQueueRef.current.push({ epoch: currentEpoch, candidate });
-        return;
-      }
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(candidate));
-      } catch (err: any) {
-        if (!ignoreOfferRef.current && currentEpoch === activeEpochRef.current) {
-          addDebugLog('WARN', `Lỗi nạp ICE candidate: ${err?.message || err}`);
+        const currentEpoch = activeEpochRef.current;
+        const pc = pcRef.current;
+        if (!pc || pc.signalingState === 'closed' || !pc.remoteDescription) {
+          iceCandidateQueueRef.current.push({ epoch: currentEpoch, candidate });
+          return;
         }
-      }
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch (err: any) {
+          if (!ignoreOfferRef.current && currentEpoch === activeEpochRef.current) {
+            addDebugLog('WARN', `Lỗi nạp ICE candidate: ${err?.message || err}`);
+          }
+        }
+      });
     });
 
     // Nhận lệnh đồng bộ nâng tầng TURN Relay theo epoch từ server
@@ -815,6 +927,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         activeEpochRef.current = nextEpoch;
         ignoreOfferRef.current = false;
         iceCandidateQueueRef.current = iceCandidateQueueRef.current.filter(c => c.epoch === nextEpoch);
+        pendingOfferRef.current = null;
 
         enqueueSignalingTask(async () => {
           if (!peerInfoRef.current || activeEpochRef.current !== nextEpoch) return;
@@ -860,7 +973,9 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       addDebugLog('WARN', `peer-left: ${peerName} (${peerId})`);
       pcSessionIdRef.current++;
       activeEpochRef.current += 1;
-      clearStallTimer();
+      clearAllTimers();
+      resetPendingNegotiation = null;
+      triggerNegotiationCheck = null;
       if (pcRef.current) {
         closePeerConnectionCleanly(pcRef.current, false);
         pcRef.current = null;
@@ -868,6 +983,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       cameraSendersRef.current.clear();
       audioSenderRef.current = null;
       iceCandidateQueueRef.current = [];
+      pendingOfferRef.current = null;
       remotePinnedCameraIdRef.current = null;
       peerInfoRef.current = null;
       setPeerInfo(null);
@@ -915,7 +1031,9 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       pcSessionIdRef.current++;
       activeEpochRef.current += 1;
       clearInterval(statsInterval);
-      clearStallTimer();
+      clearAllTimers();
+      resetPendingNegotiation = null;
+      triggerNegotiationCheck = null;
 
       const activeSocketId = socketInstance.id;
       try {
@@ -938,6 +1056,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         pcRef.current = null;
       }
       iceCandidateQueueRef.current = [];
+      pendingOfferRef.current = null;
       peerInfoRef.current = null;
 
       stopAllLocalMedia();
