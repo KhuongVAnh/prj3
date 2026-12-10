@@ -27,6 +27,7 @@ services:
       DOMAIN: ${DOMAIN}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docs:/srv/docs:ro
       - caddy_data:/data
       - caddy_config:/config
 
