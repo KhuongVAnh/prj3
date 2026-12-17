@@ -12,8 +12,10 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   PenTool,
+  Pencil,
   Eraser,
   Undo2,
+  Redo2,
   Trash2,
   Grid3X3,
   Download,
@@ -21,17 +23,41 @@ import {
   PinOff,
   Maximize2,
   Minimize2,
-  X
+  X,
+  Minus,
+  RectangleHorizontal,
+  Square,
+  Circle,
+  ArrowUpRight,
+  Type,
+  StickyNote,
+  ImagePlus,
+  AlignLeft,
+  AlignCenter,
+  AlignRight
 } from 'lucide-react';
 import {
+  WhiteboardAlign,
   WhiteboardLiveDraw,
+  WhiteboardObjectPatch,
   WhiteboardPoint,
   WhiteboardStroke,
-  WhiteboardTool
+  WhiteboardTool,
+  WhiteboardUpdateMode
 } from '../types';
-
-const LOGICAL_WIDTH = 1920;
-const LOGICAL_HEIGHT = 1080;
+import {
+  FONT_SIZES,
+  LOGICAL_HEIGHT,
+  LOGICAL_WIDTH,
+  NOTE_COLORS,
+  constrainShapeEnd,
+  isObjectTool,
+  isShapeTool,
+  paintObjectsForExport,
+  renderShape
+} from './whiteboardGeometry';
+import { prepareWhiteboardImage } from './whiteboardImage';
+import { WhiteboardObjects } from './WhiteboardObjects';
 
 const PEN_COLORS = [
   { name: 'Đen', value: '#111318' },
@@ -62,9 +88,15 @@ export interface WhiteboardTileProps {
     color: string;
     size: number;
     points: WhiteboardPoint[];
+    replace?: boolean;
+    cancel?: boolean;
   }) => void;
   onCommitStroke: (stroke: Omit<WhiteboardStroke, 'authorId' | 'authorName'>) => void;
   onUndo: () => void;
+  onRedo: () => void;
+  onUpdateObject: (id: string, patch: WhiteboardObjectPatch, mode: WhiteboardUpdateMode) => void;
+  onDeleteObject: (id: string) => void;
+  notice?: string | null;
   onClear: () => void;
   onToggleGrid: () => void;
   registerLiveHandler: (handler: ((draw: WhiteboardLiveDraw) => void) | null) => void;
@@ -79,7 +111,12 @@ function renderStrokeOnContext(
   size: number,
   points: WhiteboardPoint[]
 ) {
-  if (points.length === 0) return;
+  if (isShapeTool(tool)) {
+    if (points.length < 2) return;
+    renderShape(ctx, tool, color, size, points[0], points[points.length - 1]);
+    return;
+  }
+  if (isObjectTool(tool) || points.length === 0) return;
 
   ctx.save();
   ctx.lineCap = 'round';
@@ -136,6 +173,10 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
   onLiveDraw,
   onCommitStroke,
   onUndo,
+  onRedo,
+  onUpdateObject,
+  onDeleteObject,
+  notice,
   onClear,
   onToggleGrid,
   registerLiveHandler,
@@ -148,7 +189,18 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
   const [tool, setTool] = useState<WhiteboardTool>('pen');
   const [color, setColor] = useState<string>(PEN_COLORS[0].value);
   const [size, setSize] = useState<number>(STROKE_SIZES[1].value);
+  const [fontSize, setFontSize] = useState<number>(FONT_SIZES[1].value);
+  const [align, setAlign] = useState<WhiteboardAlign>('left');
+  const [noteFill, setNoteFill] = useState<string>(NOTE_COLORS[0].value);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [boardHeight, setBoardHeight] = useState(480);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const strokesRef = useRef(strokes);
+  const paintAllRef = useRef<() => void>(() => {});
+  strokesRef.current = strokes;
 
   const activeStrokeRef = useRef<{
     id: string;
@@ -162,7 +214,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
   const remoteLiveStrokesRef = useRef<Map<string, WhiteboardLiveDraw>>(new Map());
 
-  const redrawCanvas = useCallback(() => {
+  const paintAll = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -170,7 +222,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
     ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    for (const s of strokes) {
+    for (const s of strokesRef.current) {
       renderStrokeOnContext(ctx, s.tool, s.color, s.size, s.points);
     }
 
@@ -182,7 +234,8 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       const a = activeStrokeRef.current;
       renderStrokeOnContext(ctx, a.tool, a.color, a.size, a.points);
     }
-  }, [strokes]);
+  }, []);
+  paintAllRef.current = paintAll;
 
   useEffect(() => {
     const committedIds = new Set(strokes.map(s => s.id));
@@ -191,11 +244,28 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
         remoteLiveStrokesRef.current.delete(strokeId);
       }
     });
-    redrawCanvas();
-  }, [strokes, redrawCanvas]);
+    if (selectedId && !strokes.some(s => s.id === selectedId)) setSelectedId(null);
+    if (editingId && !strokes.some(s => s.id === editingId)) setEditingId(null);
+    paintAll();
+  }, [strokes, paintAll, selectedId, editingId]);
 
   useEffect(() => {
     const handleRemoteLive = (draw: WhiteboardLiveDraw) => {
+      if (draw.cancel) {
+        remoteLiveStrokesRef.current.delete(draw.strokeId);
+        paintAllRef.current();
+        return;
+      }
+
+      if (draw.replace || isShapeTool(draw.tool)) {
+        remoteLiveStrokesRef.current.set(draw.strokeId, {
+          ...draw,
+          points: [...draw.points]
+        });
+        paintAllRef.current();
+        return;
+      }
+
       const existing = remoteLiveStrokesRef.current.get(draw.strokeId);
       if (existing) {
         existing.points.push(...draw.points);
@@ -218,6 +288,51 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     registerLiveHandler(handleRemoteLive);
     return () => registerLiveHandler(null);
   }, [registerLiveHandler]);
+
+  useEffect(() => {
+    const board = containerRef.current;
+    if (!board) return;
+    const observer = new ResizeObserver(() => {
+      setBoardHeight(board.clientHeight || 480);
+    });
+    observer.observe(board);
+    setBoardHeight(board.clientHeight || 480);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!localNotice) return;
+    const timer = window.setTimeout(() => setLocalNotice(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [localNotice]);
+
+  useEffect(() => {
+    if (isThumbnail) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT';
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        if (typing) return;
+        event.preventDefault();
+        if (event.shiftKey) onRedo();
+        else onUndo();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        if (typing) return;
+        event.preventDefault();
+        onRedo();
+        return;
+      }
+      if (!selectedId || typing) return;
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        onDeleteObject(selectedId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isThumbnail, onDeleteObject, onRedo, onUndo, selectedId]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -245,13 +360,86 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     return { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
   };
 
+  const newId = () => `wb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const placeObject = (kind: 'text' | 'note', pt: WhiteboardPoint) => {
+    const id = newId();
+    if (kind === 'text') {
+      onCommitStroke({
+        id,
+        tool: 'text',
+        color,
+        size,
+        points: [pt],
+        text: '',
+        fontSize,
+        align,
+        width: 0.3
+      });
+    } else {
+      onCommitStroke({
+        id,
+        tool: 'note',
+        color: '#111318',
+        size,
+        points: [pt],
+        text: '',
+        fontSize: 22 / LOGICAL_HEIGHT,
+        align: 'left',
+        fill: noteFill,
+        width: 0.2,
+        height: 0.26
+      });
+    }
+    setSelectedId(id);
+    setEditingId(id);
+  };
+
+  const placeImage = async (file: File) => {
+    try {
+      const prepared = await prepareWhiteboardImage(file);
+      const id = newId();
+      const count = strokesRef.current.filter(item => item.tool === 'image').length;
+      onCommitStroke({
+        id,
+        tool: 'image',
+        color: '#111318',
+        size,
+        points: [
+          {
+            x: Number(Math.min(0.62, 0.34 + (count % 5) * 0.04).toFixed(4)),
+            y: Number(Math.min(0.58, 0.18 + (count % 4) * 0.04).toFixed(4))
+          }
+        ],
+        width: prepared.width,
+        height: prepared.height,
+        imageData: prepared.imageData
+      });
+      setSelectedId(id);
+      setTool('image');
+    } catch (error) {
+      setLocalNotice(error instanceof Error ? error.message : 'Không thêm được ảnh.');
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (isThumbnail || e.button !== 0) return;
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelectedId(null);
 
     const pt = getNormalizedPoint(e);
-    const strokeId = `wb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (tool === 'text' || tool === 'note') {
+      placeObject(tool, pt);
+      return;
+    }
+    if (tool === 'image') return;
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch (_) {
+      // Vẫn vẽ được nếu trình duyệt không giữ được pointer capture.
+    }
+    const strokeId = newId();
 
     activeStrokeRef.current = {
       id: strokeId,
@@ -260,8 +448,10 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       size,
       points: [pt],
       unsentPoints: [pt],
-      lastEmitAt: performance.now()
+      lastEmitAt: isShapeTool(tool) ? 0 : performance.now()
     };
+
+    if (isShapeTool(tool)) return;
 
     const ctx = canvasRef.current?.getContext('2d');
     if (ctx) {
@@ -276,6 +466,26 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
     const active = activeStrokeRef.current;
     const pt = getNormalizedPoint(e);
+
+    if (isShapeTool(active.tool)) {
+      const end = constrainShapeEnd(active.tool, active.points[0], pt);
+      active.points = [active.points[0], end];
+      paintAllRef.current();
+      const now = performance.now();
+      if (now - active.lastEmitAt >= 24) {
+        onLiveDraw({
+          strokeId: active.id,
+          tool: active.tool,
+          color: active.color,
+          size: active.size,
+          points: active.points,
+          replace: true
+        });
+        active.lastEmitAt = now;
+      }
+      return;
+    }
+
     const prev = active.points[active.points.length - 1];
 
     if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.0015) {
@@ -317,6 +527,41 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     const finished = activeStrokeRef.current;
     activeStrokeRef.current = null;
 
+    if (isShapeTool(finished.tool)) {
+      const start = finished.points[0];
+      const end = finished.points[finished.points.length - 1] || start;
+      const dx = (end.x - start.x) * LOGICAL_WIDTH;
+      const dy = (end.y - start.y) * LOGICAL_HEIGHT;
+      if (Math.hypot(dx, dy) < 4) {
+        onLiveDraw({
+          strokeId: finished.id,
+          tool: finished.tool,
+          color: finished.color,
+          size: finished.size,
+          points: [],
+          cancel: true
+        });
+        paintAllRef.current();
+        return;
+      }
+      onLiveDraw({
+        strokeId: finished.id,
+        tool: finished.tool,
+        color: finished.color,
+        size: finished.size,
+        points: [start, end],
+        replace: true
+      });
+      onCommitStroke({
+        id: finished.id,
+        tool: finished.tool,
+        color: finished.color,
+        size: finished.size,
+        points: [start, end]
+      });
+      return;
+    }
+
     if (finished.unsentPoints.length > 0) {
       onLiveDraw({
         strokeId: finished.id,
@@ -336,7 +581,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     });
   };
 
-  const handleDownloadPng = (e: React.MouseEvent) => {
+  const handleDownloadPng = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const inkCanvas = canvasRef.current;
     if (!inkCanvas) return;
@@ -370,11 +615,83 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
     ctx.drawImage(inkCanvas, 0, 0);
 
+    const images = new Map<string, CanvasImageSource>();
+    await Promise.all(
+      strokesRef.current
+        .filter(item => item.tool === 'image' && item.imageData)
+        .map(
+          item =>
+            new Promise<void>(resolve => {
+              const image = new Image();
+              image.onload = () => {
+                images.set(item.id, image);
+                resolve();
+              };
+              image.onerror = () => resolve();
+              image.src = item.imageData || '';
+            })
+        )
+    );
+    paintObjectsForExport(ctx, strokesRef.current, images);
+
     const link = document.createElement('a');
     link.download = `whiteboard-${roomId || 'omnicam'}.png`;
     link.href = exportCanvas.toDataURL('image/png');
     link.click();
   };
+
+  const selectedStroke = strokes.find(item => item.id === selectedId) || null;
+  const showNotePalette = selectedStroke?.tool === 'note' || (tool === 'note' && selectedStroke?.tool !== 'text');
+  const showTextControls = selectedStroke?.tool === 'text' || (tool === 'text' && selectedStroke?.tool !== 'note');
+  const banner = localNotice || notice;
+
+  const chooseTool = (next: WhiteboardTool) => {
+    setTool(next);
+    if (next !== 'text' && next !== 'note' && next !== 'image') {
+      setSelectedId(null);
+      setEditingId(null);
+    }
+  };
+
+  const applyInk = (value: string) => {
+    setColor(value);
+    if (tool === 'eraser') setTool('pen');
+    if (selectedStroke?.tool === 'text') onUpdateObject(selectedStroke.id, { color: value }, 'now');
+  };
+
+  const applyFontSize = (value: number) => {
+    setFontSize(value);
+    if (selectedStroke && (selectedStroke.tool === 'text' || selectedStroke.tool === 'note')) {
+      onUpdateObject(selectedStroke.id, { fontSize: value }, 'now');
+    }
+  };
+
+  const applyAlign = (value: WhiteboardAlign) => {
+    setAlign(value);
+    if (selectedStroke?.tool === 'text') onUpdateObject(selectedStroke.id, { align: value }, 'now');
+  };
+
+  const applyNoteFill = (value: string) => {
+    setNoteFill(value);
+    if (selectedStroke?.tool === 'note') onUpdateObject(selectedStroke.id, { fill: value }, 'now');
+  };
+
+  const toolButtonClass = (active: boolean) =>
+    `p-1.5 rounded-lg transition-colors ${
+      active ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-muted'
+    }`;
+
+  const cursorClass = isThumbnail
+    ? 'pointer-events-none'
+    : tool === 'eraser'
+      ? 'cursor-cell'
+      : tool === 'text'
+        ? 'cursor-text'
+        : tool === 'note'
+          ? 'cursor-copy'
+          : tool === 'image'
+            ? 'cursor-default'
+            : 'cursor-crosshair';
 
   return (
     <div
@@ -405,14 +722,26 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={finishActiveStroke}
         onPointerCancel={finishActiveStroke}
-        className={`relative z-10 w-full h-full touch-none ${
-          isThumbnail
-            ? 'pointer-events-none'
-            : tool === 'eraser'
-            ? 'cursor-cell'
-            : 'cursor-crosshair'
-        }`}
+        className={`relative z-10 w-full h-full touch-none ${cursorClass}`}
       />
+
+      <WhiteboardObjects
+        strokes={strokes}
+        boardHeight={boardHeight}
+        interactive={!isThumbnail}
+        selectedId={selectedId}
+        editingId={editingId}
+        onSelect={setSelectedId}
+        onEdit={setEditingId}
+        onPatch={onUpdateObject}
+        onDelete={onDeleteObject}
+      />
+
+      {banner && !isThumbnail && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-1.5 rounded-lg bg-surface border border-line-subtle shadow-dock text-xs text-ink-primary">
+          {banner}
+        </div>
+      )}
 
       {isThumbnail ? (
         <>
@@ -507,20 +836,82 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
           <div
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-2.5 py-1.5 rounded-xl bg-surface/95 border border-line-subtle shadow-dock max-w-[95%]"
+            data-whiteboard-toolbar
+            className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-2 py-1.5 rounded-xl bg-surface/95 border border-line-subtle shadow-dock max-w-[min(96%,760px)] max-h-[46%] overflow-y-auto"
           >
-            <div className="flex items-center gap-1.5 pr-2 border-r border-line-subtle">
-              {PEN_COLORS.map(c => (
+            <div className="flex items-center gap-0.5 pr-1.5 border-r border-line-subtle">
+              <button type="button" title="Bút vẽ" aria-pressed={tool === 'pen'} onClick={() => chooseTool('pen')} className={toolButtonClass(tool === 'pen')}>
+                <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Tẩy" aria-pressed={tool === 'eraser'} onClick={() => chooseTool('eraser')} className={toolButtonClass(tool === 'eraser')}>
+                <Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
+              <button type="button" title="Đường thẳng" aria-pressed={tool === 'line'} onClick={() => chooseTool('line')} className={toolButtonClass(tool === 'line')}>
+                <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Hình chữ nhật" aria-pressed={tool === 'rect'} onClick={() => chooseTool('rect')} className={toolButtonClass(tool === 'rect')}>
+                <RectangleHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Hình vuông" aria-pressed={tool === 'square'} onClick={() => chooseTool('square')} className={toolButtonClass(tool === 'square')}>
+                <Square className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Hình tròn" aria-pressed={tool === 'circle'} onClick={() => chooseTool('circle')} className={toolButtonClass(tool === 'circle')}>
+                <Circle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Hình elip" aria-pressed={tool === 'ellipse'} onClick={() => chooseTool('ellipse')} className={toolButtonClass(tool === 'ellipse')}>
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.75">
+                  <ellipse cx="12" cy="12" rx="8" ry="5" />
+                </svg>
+              </button>
+              <button type="button" title="Mũi tên" aria-pressed={tool === 'arrow'} onClick={() => chooseTool('arrow')} className={toolButtonClass(tool === 'arrow')}>
+                <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
+              <button type="button" title="Văn bản" aria-pressed={tool === 'text'} onClick={() => chooseTool('text')} className={toolButtonClass(tool === 'text')}>
+                <Type className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button type="button" title="Giấy ghi chú" aria-pressed={tool === 'note'} onClick={() => chooseTool('note')} className={toolButtonClass(tool === 'note')}>
+                <StickyNote className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                title="Tải ảnh lên"
+                aria-pressed={tool === 'image'}
+                onClick={() => {
+                  setTool('image');
+                  imageInputRef.current?.click();
+                }}
+                className={toolButtonClass(tool === 'image')}
+              >
+                <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                className="hidden"
+                onChange={event => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void placeImage(file);
+                }}
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 px-1.5 border-r border-line-subtle">
+              {(showNotePalette ? NOTE_COLORS : PEN_COLORS).map(c => (
                 <button
                   key={c.value}
                   type="button"
-                  title={`Bút màu ${c.name}`}
-                  onClick={() => {
-                    setTool('pen');
-                    setColor(c.value);
-                  }}
+                  title={showNotePalette ? `Nền ghi chú ${c.name}` : `Màu ${c.name}`}
+                  onClick={() => (showNotePalette ? applyNoteFill(c.value) : applyInk(c.value))}
                   className={`w-4 h-4 rounded-full border transition-transform ${
-                    tool === 'pen' && color === c.value
+                    (showNotePalette ? noteFill : color) === c.value
                       ? 'border-white scale-110 ring-2 ring-accent'
                       : 'border-black/15 hover:scale-105'
                   }`}
@@ -529,44 +920,72 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              title="Tẩy"
-              onClick={() => setTool('eraser')}
-              className={`p-1.5 rounded-lg transition-colors ${
-                tool === 'eraser'
-                  ? 'bg-accent text-white'
-                  : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-muted'
-              }`}
-            >
-              <Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-
-            <div className="flex items-center gap-1 px-1.5 border-x border-line-subtle">
-              {STROKE_SIZES.map(s => (
-                <button
-                  key={s.label}
-                  type="button"
-                  title={`Nét ${s.label}`}
-                  onClick={() => setSize(s.value)}
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
-                    size === s.value
-                      ? 'bg-accent-soft text-accent ring-1 ring-accent'
-                      : 'text-ink-secondary hover:bg-surface-muted'
-                  }`}
-                >
-                  <span className={`rounded-full bg-current ${s.dotClass}`} />
-                </button>
-              ))}
+            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
+              {showTextControls || showNotePalette ? (
+                <>
+                  {FONT_SIZES.map(item => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      title={`Cỡ chữ ${item.label}`}
+                      onClick={() => applyFontSize(item.value)}
+                      className={`px-1.5 h-6 rounded-lg text-[10px] font-semibold transition-colors ${
+                        Math.abs(fontSize - item.value) < 0.002
+                          ? 'bg-accent-soft text-accent ring-1 ring-accent'
+                          : 'text-ink-secondary hover:bg-surface-muted'
+                      }`}
+                    >
+                      {item.label === 'Nhỏ' ? 'A' : item.label === 'Vừa' ? 'A+' : 'A++'}
+                    </button>
+                  ))}
+                  {showTextControls && (
+                    <>
+                      <button type="button" title="Căn trái" onClick={() => applyAlign('left')} className={toolButtonClass(align === 'left')}>
+                        <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                      <button type="button" title="Căn giữa" onClick={() => applyAlign('center')} className={toolButtonClass(align === 'center')}>
+                        <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                      <button type="button" title="Căn phải" onClick={() => applyAlign('right')} className={toolButtonClass(align === 'right')}>
+                        <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
+                STROKE_SIZES.map(s => (
+                  <button
+                    key={s.label}
+                    type="button"
+                    title={`Nét ${s.label}`}
+                    onClick={() => setSize(s.value)}
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
+                      size === s.value
+                        ? 'bg-accent-soft text-accent ring-1 ring-accent'
+                        : 'text-ink-secondary hover:bg-surface-muted'
+                    }`}
+                  >
+                    <span className={`rounded-full bg-current ${s.dotClass}`} />
+                  </button>
+                ))
+              )}
             </div>
 
             <button
               type="button"
-              title="Hoàn tác nét vẽ gần nhất"
+              title="Hoàn tác"
               onClick={onUndo}
               className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
             >
               <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              title="Làm lại"
+              onClick={onRedo}
+              className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
+            >
+              <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
 
             <button

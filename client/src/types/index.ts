@@ -27,7 +27,20 @@ export interface WhiteboardPoint {
   y: number;
 }
 
-export type WhiteboardTool = 'pen' | 'eraser';
+export type WhiteboardAlign = 'left' | 'center' | 'right';
+
+export type WhiteboardTool =
+  | 'pen'
+  | 'eraser'
+  | 'line'
+  | 'rect'
+  | 'square'
+  | 'circle'
+  | 'ellipse'
+  | 'arrow'
+  | 'text'
+  | 'note'
+  | 'image';
 
 export interface WhiteboardStroke {
   id: string;
@@ -37,7 +50,27 @@ export interface WhiteboardStroke {
   color: string;
   size: number;
   points: WhiteboardPoint[];
+  text?: string;
+  fontSize?: number;
+  align?: WhiteboardAlign;
+  fill?: string;
+  width?: number;
+  height?: number;
+  imageData?: string;
 }
+
+export interface WhiteboardObjectPatch {
+  points?: WhiteboardPoint[];
+  text?: string;
+  fontSize?: number;
+  align?: WhiteboardAlign;
+  color?: string;
+  fill?: string;
+  width?: number;
+  height?: number;
+}
+
+export type WhiteboardUpdateMode = 'throttle' | 'now';
 
 export interface WhiteboardLiveDraw {
   strokeId: string;
@@ -46,6 +79,8 @@ export interface WhiteboardLiveDraw {
   color: string;
   size: number;
   points: WhiteboardPoint[];
+  replace?: boolean;
+  cancel?: boolean;
 }
 
 export interface WhiteboardState {

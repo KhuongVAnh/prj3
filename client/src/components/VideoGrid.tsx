@@ -14,10 +14,12 @@ import {
   RemoteCameraStream,
   VideoQualityMode,
   WhiteboardLiveDraw,
+  WhiteboardObjectPatch,
   WhiteboardPoint,
   WhiteboardState,
   WhiteboardStroke,
-  WhiteboardTool
+  WhiteboardTool,
+  WhiteboardUpdateMode
 } from '../types';
 import { VideoTile } from './VideoTile';
 import { WhiteboardTile } from './WhiteboardTile';
@@ -47,9 +49,15 @@ export interface VideoGridProps {
     color: string;
     size: number;
     points: WhiteboardPoint[];
+    replace?: boolean;
+    cancel?: boolean;
   }) => void;
   onWhiteboardCommitStroke?: (stroke: Omit<WhiteboardStroke, 'authorId' | 'authorName'>) => void;
   onWhiteboardUndo?: () => void;
+  onWhiteboardRedo?: () => void;
+  onWhiteboardUpdateObject?: (id: string, patch: WhiteboardObjectPatch, mode: WhiteboardUpdateMode) => void;
+  onWhiteboardDeleteObject?: (id: string) => void;
+  whiteboardNotice?: string | null;
   onWhiteboardClear?: () => void;
   onWhiteboardToggleGrid?: () => void;
   registerWhiteboardLiveHandler?: (handler: ((draw: WhiteboardLiveDraw) => void) | null) => void;
@@ -117,6 +125,10 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   onWhiteboardLiveDraw,
   onWhiteboardCommitStroke,
   onWhiteboardUndo,
+  onWhiteboardRedo,
+  onWhiteboardUpdateObject,
+  onWhiteboardDeleteObject,
+  whiteboardNotice,
   onWhiteboardClear,
   onWhiteboardToggleGrid,
   registerWhiteboardLiveHandler
@@ -238,6 +250,10 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
           onLiveDraw={onWhiteboardLiveDraw || (() => {})}
           onCommitStroke={onWhiteboardCommitStroke || (() => {})}
           onUndo={onWhiteboardUndo || (() => {})}
+          onRedo={onWhiteboardRedo || (() => {})}
+          onUpdateObject={onWhiteboardUpdateObject || (() => {})}
+          onDeleteObject={onWhiteboardDeleteObject || (() => {})}
+          notice={whiteboardNotice}
           onClear={onWhiteboardClear || (() => {})}
           onToggleGrid={onWhiteboardToggleGrid || (() => {})}
           registerLiveHandler={registerWhiteboardLiveHandler || (() => {})}

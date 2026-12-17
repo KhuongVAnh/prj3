@@ -23,11 +23,9 @@ import { Server, Socket } from 'socket.io';
 import { RoomService } from './room.service';
 import {
   CameraMetaPayload,
-  ChatMessagePayload,
-  WhiteboardPoint,
-  WhiteboardTool,
-  WhiteboardStroke
+  ChatMessagePayload
 } from '../types';
+import { sanitizeCommittedStroke, sanitizeLiveDraw, sanitizeObjectPatch } from './whiteboardPayload';
 
 @WebSocketGateway({
   cors: {
@@ -36,7 +34,9 @@ import {
   },
   // Heartbeat 10s + timeout 10s => phát hiện rớt mạng 4G tối đa ~20s để cắt sớm luồng TURN phía đối diện
   pingInterval: 10000,
-  pingTimeout: 10000
+  pingTimeout: 10000,
+  // Ảnh bảng trắng gửi một lần (data URL đã nén). Nới bộ đệm để đồng bộ khi vào phòng.
+  maxHttpBufferSize: 5_000_000
 })
 export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
@@ -354,27 +354,22 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
    * Truyền trực tiếp các đoạn nét đang vẽ dở sang đối phương để thấy chữ viết theo thời gian thực
    */
   @SubscribeMessage('whiteboard-draw-live')
-  handleWhiteboardDrawLive(
-    @ConnectedSocket() client: Socket,
-    @MessageBody()
-    data: {
-      strokeId: string;
-      tool: WhiteboardTool;
-      color: string;
-      size: number;
-      points: WhiteboardPoint[];
-    }
-  ) {
+  handleWhiteboardDrawLive(@ConnectedSocket() client: Socket, @MessageBody() data: unknown) {
     const roomId = this.roomService.getRoomIdBySocketId(client.id);
-    if (!roomId || !data?.strokeId || !Array.isArray(data?.points)) return;
+    if (!roomId) return;
+
+    const live = sanitizeLiveDraw(data);
+    if (!live) return;
 
     client.to(roomId).emit('whiteboard-draw-live', {
-      strokeId: data.strokeId,
+      strokeId: live.strokeId,
       authorId: client.id,
-      tool: data.tool,
-      color: data.color,
-      size: data.size,
-      points: data.points
+      tool: live.tool,
+      color: live.color,
+      size: live.size,
+      points: live.points,
+      replace: live.replace,
+      cancel: live.cancel
     });
   }
 
@@ -383,33 +378,23 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
    * Lưu nét vẽ hoàn chỉnh vào phòng và đồng bộ sang đối phương
    */
   @SubscribeMessage('whiteboard-stroke-commit')
-  handleWhiteboardStrokeCommit(
-    @ConnectedSocket() client: Socket,
-    @MessageBody()
-    data: {
-      id: string;
-      tool: WhiteboardTool;
-      color: string;
-      size: number;
-      points: WhiteboardPoint[];
-    }
-  ) {
+  handleWhiteboardStrokeCommit(@ConnectedSocket() client: Socket, @MessageBody() data: { id?: string }) {
     const roomId = this.roomService.getRoomIdBySocketId(client.id);
-    if (!roomId || !data?.id || !Array.isArray(data?.points) || data.points.length === 0) return;
+    if (!roomId) return;
 
-    const stroke: WhiteboardStroke = {
-      id: data.id,
-      authorId: client.id,
-      authorName: client.data.userName || 'Khách',
-      tool: data.tool === 'eraser' ? 'eraser' : 'pen',
-      color: String(data.color || '#0f172a'),
-      size: Number(data.size) || 0.004,
-      points: data.points
-    };
-
-    if (this.roomService.addWhiteboardStroke(roomId, stroke)) {
-      client.to(roomId).emit('whiteboard-stroke-added', { stroke });
+    const built = sanitizeCommittedStroke(data, client.id, client.data.userName || 'Khách');
+    if (!built.ok) {
+      client.emit('whiteboard-stroke-rejected', { id: data?.id, reason: built.reason });
+      return;
     }
+
+    const added = this.roomService.addWhiteboardStroke(roomId, built.stroke);
+    if (!added.ok) {
+      client.emit('whiteboard-stroke-rejected', { id: built.stroke.id, reason: added.reason });
+      return;
+    }
+
+    client.to(roomId).emit('whiteboard-stroke-added', { stroke: built.stroke });
   }
 
   /**
@@ -424,6 +409,61 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     const removedId = this.roomService.undoWhiteboardStroke(roomId, client.id);
     if (removedId) {
       this.server.to(roomId).emit('whiteboard-stroke-removed', { strokeId: removedId });
+    }
+  }
+
+  /**
+   * SỰ KIỆN: 'whiteboard-redo'
+   * Khôi phục nét hoặc đối tượng vừa hoàn tác / vừa xóa của chính người yêu cầu
+   */
+  @SubscribeMessage('whiteboard-redo')
+  handleWhiteboardRedo(@ConnectedSocket() client: Socket) {
+    const roomId = this.roomService.getRoomIdBySocketId(client.id);
+    if (!roomId) return;
+
+    const restored = this.roomService.redoWhiteboardStroke(roomId, client.id);
+    if (restored) {
+      this.server.to(roomId).emit('whiteboard-stroke-added', {
+        stroke: restored.stroke,
+        index: restored.index
+      });
+    }
+  }
+
+  /**
+   * SỰ KIỆN: 'whiteboard-object-update'
+   * Đồng bộ di chuyển, sửa chữ, đổi màu hoặc đổi kích thước. Không gửi lại ảnh.
+   */
+  @SubscribeMessage('whiteboard-object-update')
+  handleWhiteboardObjectUpdate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { id?: string; patch?: unknown }
+  ) {
+    const roomId = this.roomService.getRoomIdBySocketId(client.id);
+    if (!roomId || !data?.id) return;
+
+    const patch = sanitizeObjectPatch(data.patch);
+    if (!patch) return;
+
+    if (this.roomService.updateWhiteboardObject(roomId, data.id, patch)) {
+      client.to(roomId).emit('whiteboard-object-updated', { id: data.id, patch });
+    }
+  }
+
+  /**
+   * SỰ KIỆN: 'whiteboard-object-delete'
+   * Xóa chữ, ghi chú hoặc ảnh và cho phép Redo khôi phục
+   */
+  @SubscribeMessage('whiteboard-object-delete')
+  handleWhiteboardObjectDelete(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { id?: string }
+  ) {
+    const roomId = this.roomService.getRoomIdBySocketId(client.id);
+    if (!roomId || !data?.id) return;
+
+    if (this.roomService.removeWhiteboardObject(roomId, client.id, data.id)) {
+      this.server.to(roomId).emit('whiteboard-stroke-removed', { strokeId: data.id });
     }
   }
 

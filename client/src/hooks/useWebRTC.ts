@@ -1130,6 +1130,10 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     emitWhiteboardLive: whiteboard.emitWhiteboardLive,
     commitWhiteboardStroke: whiteboard.commitWhiteboardStroke,
     undoWhiteboard: whiteboard.undoWhiteboard,
+    redoWhiteboard: whiteboard.redoWhiteboard,
+    updateWhiteboardObject: whiteboard.updateWhiteboardObject,
+    deleteWhiteboardObject: whiteboard.deleteWhiteboardObject,
+    whiteboardNotice: whiteboard.whiteboardNotice,
     clearWhiteboard: whiteboard.clearWhiteboard,
     toggleWhiteboardGrid: whiteboard.toggleWhiteboardGrid,
     registerWhiteboardLiveHandler: whiteboard.registerWhiteboardLiveHandler

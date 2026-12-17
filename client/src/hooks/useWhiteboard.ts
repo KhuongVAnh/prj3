@@ -8,7 +8,8 @@
  *      * Live draw (`whiteboard-draw-live`): truyền nét đang vẽ dở trực tiếp lên Canvas
  *        qua callback ref để không kích hoạt re-render React liên tục (giữ 60fps mượt mà).
  *      * Stroke commit (`whiteboard-stroke-commit`): lưu nét hoàn chỉnh vào state & server.
- *  - Hỗ trợ hoàn tác (undo), xóa sạch bảng (clear) và bật/tắt nền kẻ ô ly (grid).
+ *  - Hỗ trợ hoàn tác (undo), làm lại (redo), xóa sạch bảng (clear) và bật/tắt nền kẻ ô ly (grid).
+ *  - Hình, chữ, ghi chú và ảnh đi cùng danh sách nét vẽ. Ảnh chỉ gửi một lần khi tạo.
  */
 
 import { useState, useRef, useEffect, useCallback, MutableRefObject } from 'react';
@@ -18,7 +19,9 @@ import {
   WhiteboardStroke,
   WhiteboardLiveDraw,
   WhiteboardPoint,
-  WhiteboardTool
+  WhiteboardTool,
+  WhiteboardObjectPatch,
+  WhiteboardUpdateMode
 } from '../types';
 
 const INITIAL_WHITEBOARD_STATE: WhiteboardState = {
@@ -38,6 +41,11 @@ export function useWhiteboard(
 
   // Callback trực tiếp do WhiteboardTile đăng ký để vẽ nét live lên HTML Canvas không qua React state
   const whiteboardLiveHandlerRef = useRef<((draw: WhiteboardLiveDraw) => void) | null>(null);
+  const pendingPatchRef = useRef<Map<string, WhiteboardObjectPatch>>(new Map());
+  const patchTimerRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const queuedRemotePatchRef = useRef<Map<string, WhiteboardObjectPatch>>(new Map());
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [whiteboardNotice, setWhiteboardNotice] = useState<string | null>(null);
 
   // Ref lưu bản sao mới nhất của whiteboardState để các callback (toggleWhiteboard, toggleGrid) đọc không bị stale
   const whiteboardStateRef = useRef<WhiteboardState>(whiteboardState);
@@ -81,11 +89,23 @@ export function useWhiteboard(
       color: string;
       size: number;
       points: WhiteboardPoint[];
+      replace?: boolean;
+      cancel?: boolean;
     }) => {
       socketRef.current?.emit('whiteboard-draw-live', payload);
     },
     [socketRef]
   );
+
+  const mergeStroke = (stroke: WhiteboardStroke, patch: WhiteboardObjectPatch): WhiteboardStroke => ({
+    ...stroke,
+    ...patch,
+    id: stroke.id,
+    tool: stroke.tool,
+    authorId: stroke.authorId,
+    authorName: stroke.authorName,
+    imageData: stroke.imageData
+  });
 
   /**
    * Chốt một nét vẽ hoàn chỉnh khi người dùng nhấc chuột/tay:
@@ -116,6 +136,55 @@ export function useWhiteboard(
   const undoWhiteboard = useCallback(() => {
     socketRef.current?.emit('whiteboard-undo');
   }, [socketRef]);
+
+  const redoWhiteboard = useCallback(() => {
+    socketRef.current?.emit('whiteboard-redo');
+  }, [socketRef]);
+
+  const updateWhiteboardObject = useCallback(
+    (id: string, patch: WhiteboardObjectPatch, mode: WhiteboardUpdateMode) => {
+      setWhiteboardState(prev => ({
+        ...prev,
+        strokes: prev.strokes.map(stroke => (stroke.id === id ? mergeStroke(stroke, patch) : stroke))
+      }));
+
+      const merged = { ...(pendingPatchRef.current.get(id) || {}), ...patch };
+      if (mode === 'now') {
+        const timer = patchTimerRef.current.get(id);
+        if (timer) clearTimeout(timer);
+        patchTimerRef.current.delete(id);
+        pendingPatchRef.current.delete(id);
+        socketRef.current?.emit('whiteboard-object-update', { id, patch: merged });
+        return;
+      }
+
+      pendingPatchRef.current.set(id, merged);
+      if (patchTimerRef.current.has(id)) return;
+      const timer = setTimeout(() => {
+        patchTimerRef.current.delete(id);
+        const queued = pendingPatchRef.current.get(id);
+        pendingPatchRef.current.delete(id);
+        if (queued) socketRef.current?.emit('whiteboard-object-update', { id, patch: queued });
+      }, 48);
+      patchTimerRef.current.set(id, timer);
+    },
+    [socketRef]
+  );
+
+  const deleteWhiteboardObject = useCallback(
+    (id: string) => {
+      const timer = patchTimerRef.current.get(id);
+      if (timer) clearTimeout(timer);
+      patchTimerRef.current.delete(id);
+      pendingPatchRef.current.delete(id);
+      setWhiteboardState(prev => ({
+        ...prev,
+        strokes: prev.strokes.filter(stroke => stroke.id !== id)
+      }));
+      socketRef.current?.emit('whiteboard-object-delete', { id });
+    },
+    [socketRef]
+  );
 
   /**
    * Yêu cầu server xóa sạch toàn bộ nét vẽ trên bảng trắng của phòng
@@ -148,6 +217,12 @@ export function useWhiteboard(
    * Được gọi 1 lần duy nhất trong useEffect khởi tạo kết nối của useWebRTC.
    */
   const attachWhiteboardListeners = useCallback((socket: Socket) => {
+    const showNotice = (message: string) => {
+      setWhiteboardNotice(message);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = setTimeout(() => setWhiteboardNotice(null), 4200);
+    };
+
     // Nhận trạng thái tổng thể của bảng (khi bật/tắt hoặc khi chủ bảng rời phòng)
     socket.on('whiteboard-state-updated', (wb: WhiteboardState) => {
       setWhiteboardState(wb);
@@ -169,11 +244,50 @@ export function useWhiteboard(
     });
 
     // Nhận nét vẽ đã hoàn tất từ đối phương (chống trùng theo stroke.id)
-    socket.on('whiteboard-stroke-added', ({ stroke }: { stroke: WhiteboardStroke }) => {
-      setWhiteboardState(prev => {
-        if (prev.strokes.some(s => s.id === stroke.id)) return prev;
-        return { ...prev, strokes: [...prev.strokes, stroke] };
-      });
+    socket.on(
+      'whiteboard-stroke-added',
+      ({ stroke, index }: { stroke: WhiteboardStroke; index?: number }) => {
+        setWhiteboardState(prev => {
+          if (prev.strokes.some(item => item.id === stroke.id)) return prev;
+          const queued = queuedRemotePatchRef.current.get(stroke.id);
+          if (queued) queuedRemotePatchRef.current.delete(stroke.id);
+          const nextStroke = queued ? mergeStroke(stroke, queued) : stroke;
+          const strokes = prev.strokes.slice();
+          const at =
+            typeof index === 'number' && index >= 0 ? Math.min(index, strokes.length) : strokes.length;
+          strokes.splice(at, 0, nextStroke);
+          return { ...prev, strokes };
+        });
+      }
+    );
+
+    socket.on(
+      'whiteboard-object-updated',
+      ({ id, patch }: { id: string; patch: WhiteboardObjectPatch }) => {
+        setWhiteboardState(prev => {
+          if (!prev.strokes.some(item => item.id === id)) {
+            queuedRemotePatchRef.current.set(id, {
+              ...(queuedRemotePatchRef.current.get(id) || {}),
+              ...patch
+            });
+            return prev;
+          }
+          return {
+            ...prev,
+            strokes: prev.strokes.map(item => (item.id === id ? mergeStroke(item, patch) : item))
+          };
+        });
+      }
+    );
+
+    socket.on('whiteboard-stroke-rejected', ({ id, reason }: { id?: string; reason?: string }) => {
+      if (id) {
+        setWhiteboardState(prev => ({
+          ...prev,
+          strokes: prev.strokes.filter(item => item.id !== id)
+        }));
+      }
+      if (reason) showNotice(reason);
     });
 
     // Xóa 1 nét vẽ sau khi một trong hai bên bấm Undo
@@ -186,6 +300,7 @@ export function useWhiteboard(
 
     // Xóa toàn bộ nét vẽ trên bảng
     socket.on('whiteboard-cleared', () => {
+      queuedRemotePatchRef.current.clear();
       setWhiteboardState(prev => ({ ...prev, strokes: [] }));
     });
 
@@ -202,6 +317,10 @@ export function useWhiteboard(
     emitWhiteboardLive,
     commitWhiteboardStroke,
     undoWhiteboard,
+    redoWhiteboard,
+    updateWhiteboardObject,
+    deleteWhiteboardObject,
+    whiteboardNotice,
     clearWhiteboard,
     toggleWhiteboardGrid,
     registerWhiteboardLiveHandler,
