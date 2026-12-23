@@ -1,5 +1,5 @@
 {
-  "name": "multicam-client",
+  "name": "multiview-client",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",

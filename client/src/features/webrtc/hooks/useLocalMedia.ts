@@ -2,26 +2,18 @@
  * ============================================================================
  * MODULE: CLIENT HOOKS - QUẢN LÝ MEDIA CỤC BỘ ĐA CAMERA (useLocalMedia)
  * ============================================================================
- * Quản lý toàn bộ thiết bị phần cứng và luồng media phát đi từ máy cục bộ:
- *  1. Micro (Audio)      : Xin quyền mic lọc tạp âm, mute/unmute tức thời, đồng bộ lên PC & server.
- *  2. Đa Camera (Video)  : Quét webcam, bật nhiều camera vật lý (fallback 6 tầng USB 2.0),
- *                          bật chia sẻ màn hình, gỡ track sạch sẽ khi tắt.
- *  3. Chất lượng động    : Tự động điều chỉnh độ phân giải/FPS/bitrate từng camera theo tín hiệu
- *                          Ghim tiêu điểm (Spotlight Pin) từ phía người xem:
- *                          - 'high': 1080p @ 30fps, 3.5 Mbps (camera đang được ghim)
- *                          - 'grid': 720p  @ 24fps, 1.2 Mbps (chế độ lưới mặc định, chống nóng máy)
- *                          - 'low' : 360p  @ 15fps, 300 kbps (camera phụ khi ô khác đang ghim)
  */
 
 import { useState, useRef, useCallback, MutableRefObject } from 'react';
 import { Socket } from 'socket.io-client';
-import { CameraMeta, CameraSource, VideoQualityMode } from '../types';
+import { CameraMeta, CameraSource, VideoQualityMode } from '../../../types';
 import { acquirePhysicalCameraStream } from '../utils/webrtcHelpers';
 
 interface UseLocalMediaParams {
   pcRef: MutableRefObject<RTCPeerConnection | null>;
   socketRef: MutableRefObject<Socket | null>;
   remotePinnedCameraIdRef: MutableRefObject<string | null>;
+  isMultiCamLockedByOtherRef: MutableRefObject<boolean>;
   initialAudio: boolean;
 }
 
@@ -29,28 +21,23 @@ export function useLocalMedia({
   pcRef,
   socketRef,
   remotePinnedCameraIdRef,
+  isMultiCamLockedByOtherRef,
   initialAudio
 }: UseLocalMediaParams) {
-  // State giao diện cho micro, danh sách camera đang phát, webcam quét được và chất lượng từng cam
   const [localAudioStream, setLocalAudioStream] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(!initialAudio);
   const [localCameras, setLocalCameras] = useState<CameraSource[]>([]);
   const [availableVideoDevices, setAvailableVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [localQualityModes, setLocalQualityModes] = useState<Record<string, VideoQualityMode>>({});
 
-  // Refs đồng bộ giúp các callback bất đồng bộ (WebRTC/Socket) luôn đọc được dữ liệu mới nhất
-  // mà không gây re-render React không cần thiết
   const localCamerasRef = useRef<CameraSource[]>([]);
   const localAudioStreamRef = useRef<MediaStream | null>(null);
   const localAudioTrackRef = useRef<MediaStreamTrack | null>(null);
-  const audioSenderRef = useRef<RTCRtpSender | null>(null); // Bộ phát audio hiện tại trong RTCPeerConnection
+  const audioSenderRef = useRef<RTCRtpSender | null>(null);
   const isMutedRef = useRef<boolean>(!initialAudio);
-  const audioInitPromiseRef = useRef<Promise<MediaStream | null> | null>(null); // Chống gọi getUserMedia audio trùng lặp
-  const cameraSendersRef = useRef<Map<string, RTCRtpSender>>(new Map()); // Map cameraId -> RTCRtpSender video
+  const audioInitPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
+  const cameraSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
 
-  /**
-   * Quét toàn bộ thiết bị đầu vào video (webcam tích hợp + webcam USB cắm ngoài)
-   */
   const refreshDevices = useCallback(async () => {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -58,15 +45,11 @@ export function useLocalMedia({
       setAvailableVideoDevices(videoDevices);
       return videoDevices;
     } catch (err) {
-      console.warn('[Devices] Lỗi khi quét danh sách thiết bị camera:', err);
+      console.warn('[MultiView Devices] Failed to enumerate video devices:', err);
       return [];
     }
   }, []);
 
-  /**
-   * Đóng gói metadata (cameraId, trackId, streamId, nhãn tên, loại camera) của các camera đang bật
-   * để gửi kèm trong SDP Offer/Answer và sự kiện `camera-state-update`.
-   */
   const getLocalCamerasMeta = useCallback((): CameraMeta[] => {
     return localCamerasRef.current.map(cam => {
       const track = cam.stream.getVideoTracks()[0];
@@ -80,20 +63,11 @@ export function useLocalMedia({
     });
   }, []);
 
-  /**
-   * Phát danh sách metadata camera cục bộ sang đối phương qua Socket.IO
-   */
   const broadcastCameraState = useCallback(() => {
     if (!socketRef.current) return;
     socketRef.current.emit('camera-state-update', { cameras: getLocalCamerasMeta() });
   }, [getLocalCamerasMeta, socketRef]);
 
-  /**
-   * Khởi tạo luồng Microphone với chống vọng (echoCancellation), lọc ồn (noiseSuppression)
-   * và tự động cân bằng âm lượng (autoGainControl).
-   * - Nếu đang có lời gọi initAudio dở dang -> dùng chung Promise để tránh mở 2 stream mic cùng lúc.
-   * - Nếu RTCPeerConnection đã sẵn sàng -> thay thế (replaceTrack) hoặc gắn mới (addTrack) ngay lập tức.
-   */
   const initAudio = useCallback(async () => {
     if (audioInitPromiseRef.current) {
       return audioInitPromiseRef.current;
@@ -110,13 +84,11 @@ export function useLocalMedia({
           video: false
         });
 
-        // Nếu người dùng đã rời phòng trong lúc chờ cấp quyền micro -> dừng ngay tránh rò rỉ mic
         if (!socketRef.current) {
           audioStream.getTracks().forEach(t => t.stop());
           return null;
         }
 
-        // Giải phóng stream/track micro cũ trước khi gán luồng mới
         if (localAudioStreamRef.current) {
           localAudioStreamRef.current.getAudioTracks().forEach(t => t.stop());
         }
@@ -133,7 +105,6 @@ export function useLocalMedia({
         localAudioTrackRef.current = track;
         setLocalAudioStream(audioStream);
 
-        // Nạp hoặc thay thế track audio trên RTCPeerConnection hiện tại
         const pc = pcRef.current;
         if (pc && pc.signalingState !== 'closed' && track) {
           const existingSender =
@@ -150,7 +121,7 @@ export function useLocalMedia({
         }
         return audioStream;
       } catch (err) {
-        console.warn('[Audio] Không thể lấy quyền truy cập micro:', err);
+        console.warn('[MultiView Audio] Failed to acquire microphone access:', err);
         if (!localAudioTrackRef.current) {
           isMutedRef.current = true;
           setIsMuted(true);
@@ -165,9 +136,6 @@ export function useLocalMedia({
     return promise;
   }, [pcRef, socketRef]);
 
-  /**
-   * Đồng bộ thuộc tính `track.enabled` cho toàn bộ audio track cục bộ và RTCRtpSender đang gắn trong PC
-   */
   const syncAudioTracksEnabled = useCallback(
     (enabled: boolean) => {
       if (localAudioTrackRef.current) {
@@ -192,11 +160,6 @@ export function useLocalMedia({
     [pcRef]
   );
 
-  /**
-   * Bật/Tắt Micro (Mute/Unmute) và phát tín hiệu trạng thái mic sang đối phương.
-   * Hỗ trợ cả trường hợp người dùng vào phòng với mic tắt từ Lobby (chưa xin quyền mic),
-   * sau đó bấm bật mic lần đầu -> tự động gọi `initAudio()`.
-   */
   const toggleMute = useCallback(async () => {
     const nextMuted = !isMutedRef.current;
     isMutedRef.current = nextMuted;
@@ -204,7 +167,6 @@ export function useLocalMedia({
 
     syncAudioTracksEnabled(!nextMuted);
 
-    // Bấm BẬT mic nhưng chưa có track sống -> xin lại quyền micro
     if (!nextMuted && (!localAudioTrackRef.current || localAudioTrackRef.current.readyState === 'ended')) {
       const stream = await initAudio();
       if (!stream || !localAudioTrackRef.current) {
@@ -222,11 +184,25 @@ export function useLocalMedia({
   }, [initAudio, socketRef, syncAudioTracksEnabled]);
 
   /**
-   * Áp dụng cấu hình mã hóa (scaleResolutionDownBy, maxBitrate, maxFramerate) cho 1 RTCRtpSender video:
-   *  - 'high': giữ nguyên 1080p, 30fps, 3.5 Mbps (ưu tiên độ nét khi được ghim tiêu điểm).
-   *  - 'grid': hạ về ~720p, 24fps, 1.2 Mbps (chế độ lưới cân bằng, chống nóng CPU/GPU).
-   *  - 'low' : hạ về ~360p, 15fps, 300 kbps (ô nhỏ phụ khi một camera khác đang được ghim).
+   * Tính chất lượng mã hóa mục tiêu cho từng camera cục bộ theo trạng thái hiển thị phía đối phương:
+   * - 'high' (1080p @ 30fps, 3.5 Mbps): khi luồng này đang được đối phương ghim tiêu điểm.
+   * - 'grid' (720p  @ 24fps, 1.2 Mbps): khi ở lưới chính (vd 2x2 hoặc 1-1 không ghim).
+   * - 'low'  (240p  @ 15fps, 220 kbps): khi nằm trong cột scroll phải (hoặc cột đơn góc phải của người 1-Cam).
    */
+  const resolveTargetQuality = useCallback(
+    (cam: CameraSource): VideoQualityMode => {
+      const remotePinned = remotePinnedCameraIdRef.current;
+      if (remotePinned) {
+        return cam.id === remotePinned ? 'high' : 'low';
+      }
+      if (isMultiCamLockedByOtherRef.current && cam.type === 'physical') {
+        return 'low';
+      }
+      return 'grid';
+    },
+    [isMultiCamLockedByOtherRef, remotePinnedCameraIdRef]
+  );
+
   const applyEncodingQuality = useCallback(async (cameraId: string, mode: VideoQualityMode) => {
     const sender = cameraSendersRef.current.get(cameraId);
     if (!sender) return;
@@ -251,34 +227,35 @@ export function useLocalMedia({
         params.encodings[0].maxFramerate = 24;
         params.degradationPreference = 'balanced';
       } else {
-        const lowScale = trackHeight > 360 ? Math.max(2.0, trackHeight / 360) : 2.0;
+        // Right scroll / thumbnail column: 240p @ 15fps, 220 kbps
+        const lowScale = trackHeight > 240 ? Math.max(1.0, trackHeight / 240) : trackHeight === 0 ? 3.0 : 1.0;
         params.encodings[0].scaleResolutionDownBy = Number(lowScale.toFixed(2));
-        params.encodings[0].maxBitrate = 300_000;
+        params.encodings[0].maxBitrate = 220_000;
         params.encodings[0].maxFramerate = 15;
         params.degradationPreference = 'maintain-framerate';
       }
 
       await sender.setParameters(params);
       setLocalQualityModes(prev => ({ ...prev, [cameraId]: mode }));
-      console.log(`[WebRTC Quality] Đã áp dụng chất lượng [${mode.toUpperCase()}] cho camera ${cameraId}`);
+      console.log(
+        `[MultiView Quality] Applied [${mode.toUpperCase()}] (scale=${params.encodings[0].scaleResolutionDownBy}x, maxBitrate=${params.encodings[0].maxBitrate}) to ${cameraId}`
+      );
     } catch (err) {
-      console.warn(`[WebRTC Quality] Lỗi khi đổi thông số chất lượng camera ${cameraId}:`, err);
+      console.warn(`[MultiView Quality] Failed to update encoding for ${cameraId}:`, err);
     }
   }, []);
 
-  /**
-   * Bật một camera vật lý mới (webcam tích hợp hoặc webcam USB):
-   *  1. Gọi `acquirePhysicalCameraStream` (fallback 6 tầng chống nghẽn USB 2.0).
-   *  2. Kiểm tra chống trùng camera đã bật để tránh khóa phần cứng.
-   *  3. Lưu vào `localCamerasRef` TRƯỚC khi `pc.addTrack` để `onnegotiationneeded` có sẵn metadata.
-   *  4. Áp dụng chất lượng phát phù hợp với trạng thái ghim hiện tại của đối phương.
-   */
+  const reapplyAllLocalQualities = useCallback(() => {
+    localCamerasRef.current.forEach(cam => {
+      applyEncodingQuality(cam.id, resolveTargetQuality(cam));
+    });
+  }, [applyEncodingQuality, resolveTargetQuality]);
+
   const addPhysicalCamera = useCallback(
     async (deviceId?: string, customLabel?: string) => {
       try {
         const stream = await acquirePhysicalCameraStream(deviceId, localCamerasRef.current);
 
-        // Nếu đã rời phòng trong lúc chờ getUserMedia trả về -> tắt camera ngay
         if (!socketRef.current) {
           stream.getTracks().forEach(t => t.stop());
           return null;
@@ -289,7 +266,6 @@ export function useLocalMedia({
         const targetDeviceId = deviceId || settingsDeviceId || `cam-${Date.now()}`;
         const cameraId = `physical-${targetDeviceId}`;
 
-        // Tránh mở trùng 1 camera đã đang chạy
         const exists = localCamerasRef.current.find(
           c =>
             c.id === cameraId ||
@@ -298,7 +274,6 @@ export function useLocalMedia({
         );
 
         if (exists) {
-          console.log(`[Camera] Camera ${cameraId} đã đang hoạt động.`);
           stream.getTracks().forEach(t => t.stop());
           return exists;
         }
@@ -313,39 +288,26 @@ export function useLocalMedia({
           active: true
         };
 
-        // Cập nhật ref TRƯỚC khi addTrack để Offer phát sinh mang theo đúng metadata camera mới
         localCamerasRef.current = [...localCamerasRef.current, newCam];
         setLocalCameras(localCamerasRef.current);
 
         if (pcRef.current && pcRef.current.signalingState !== 'closed') {
           const sender = pcRef.current.addTrack(track, stream);
           cameraSendersRef.current.set(cameraId, sender);
-          const initialQuality: VideoQualityMode = !remotePinnedCameraIdRef.current
-            ? 'grid'
-            : remotePinnedCameraIdRef.current === cameraId
-            ? 'high'
-            : 'low';
-          applyEncodingQuality(cameraId, initialQuality);
+          applyEncodingQuality(cameraId, resolveTargetQuality(newCam));
         }
 
         refreshDevices();
         broadcastCameraState();
         return newCam;
       } catch (err) {
-        console.error('[Camera] Không thể thêm camera vật lý:', err);
+        console.error('[MultiView Camera] Failed to add physical camera:', err);
         throw err;
       }
     },
-    [applyEncodingQuality, broadcastCameraState, pcRef, refreshDevices, remotePinnedCameraIdRef, socketRef]
+    [applyEncodingQuality, broadcastCameraState, pcRef, refreshDevices, resolveTargetQuality, socketRef]
   );
 
-  /**
-   * Tắt một camera (vật lý hoặc chia sẻ màn hình):
-   *  1. Dừng track phần cứng để tắt đèn báo webcam.
-   *  2. Xóa khỏi danh sách hiển thị cục bộ.
-   *  3. Gỡ RTCRtpSender khỏi RTCPeerConnection (kích hoạt tái đàm phán để đối phương ẩn ô video).
-   *  4. Phát cập nhật danh sách camera mới sang đối phương.
-   */
   const removeCamera = useCallback(
     (cameraId: string) => {
       const target = localCamerasRef.current.find(c => c.id === cameraId);
@@ -362,7 +324,7 @@ export function useLocalMedia({
           try {
             pcRef.current.removeTrack(sender);
           } catch (e) {
-            console.warn('[WebRTC] Lỗi khi gỡ track sender:', e);
+            console.warn('[MultiView WebRTC] Failed to remove track sender:', e);
           }
           cameraSendersRef.current.delete(cameraId);
           setLocalQualityModes(prev => {
@@ -378,10 +340,6 @@ export function useLocalMedia({
     [broadcastCameraState, pcRef]
   );
 
-  /**
-   * Bật chia sẻ màn hình (`getDisplayMedia`) như một luồng camera phụ trong phòng.
-   * Tự động lắng nghe `track.onended` để gỡ camera khi người dùng bấm "Stop sharing" trên trình duyệt.
-   */
   const addScreenShare = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
@@ -405,7 +363,6 @@ export function useLocalMedia({
         active: true
       };
 
-      // Tự động dọn dẹp khi người dùng nhấn "Dừng chia sẻ" trên thanh hệ điều hành
       track.onended = () => {
         removeCamera(cameraId);
       };
@@ -416,25 +373,17 @@ export function useLocalMedia({
       if (pcRef.current && pcRef.current.signalingState !== 'closed') {
         const sender = pcRef.current.addTrack(track, stream);
         cameraSendersRef.current.set(cameraId, sender);
-        const initialQuality: VideoQualityMode = !remotePinnedCameraIdRef.current
-          ? 'grid'
-          : remotePinnedCameraIdRef.current === cameraId
-          ? 'high'
-          : 'low';
-        applyEncodingQuality(cameraId, initialQuality);
+        applyEncodingQuality(cameraId, resolveTargetQuality(newCam));
       }
 
       broadcastCameraState();
       return newCam;
     } catch (err) {
-      console.warn('[ScreenShare] Người dùng hủy hoặc chia sẻ màn hình thất bại:', err);
+      console.warn('[MultiView ScreenShare] Cancelled or failed:', err);
       return null;
     }
-  }, [applyEncodingQuality, broadcastCameraState, pcRef, remotePinnedCameraIdRef, removeCamera, socketRef]);
+  }, [applyEncodingQuality, broadcastCameraState, pcRef, removeCamera, resolveTargetQuality, socketRef]);
 
-  /**
-   * Bật/Tắt nhanh một camera theo `cameraId` (nếu đang bật thì gỡ, chưa bật thì mở lại)
-   */
   const toggleCamera = useCallback(
     async (cameraId: string) => {
       const exists = localCamerasRef.current.find(c => c.id === cameraId);
@@ -448,41 +397,19 @@ export function useLocalMedia({
     [addPhysicalCamera, removeCamera]
   );
 
-  /**
-   * Xử lý tín hiệu Ghim tiêu điểm từ phía đối phương (`peer-pin-updated`):
-   *  - Đối phương bỏ ghim (`null`)   : Tất cả camera cục bộ về 'grid' (720p).
-   *  - Đối phương ghim 1 cam của mình: Cam đó lên 'high' (1080p), các cam còn lại xuống 'low' (360p).
-   *  - Đối phương ghim cam của chính họ: Tất cả cam của mình hạ xuống 'low' (360p) để tiết kiệm băng thông.
-   */
   const handleRemotePinUpdate = useCallback(
     (pinnedCameraId: string | null) => {
       remotePinnedCameraIdRef.current = pinnedCameraId;
-      console.log(`[WebRTC Quality] Đối phương cập nhật ghim camera: ${pinnedCameraId}`);
-
-      localCamerasRef.current.forEach(cam => {
-        if (!pinnedCameraId) {
-          applyEncodingQuality(cam.id, 'grid');
-        } else if (cam.id === pinnedCameraId) {
-          applyEncodingQuality(cam.id, 'high');
-        } else {
-          applyEncodingQuality(cam.id, 'low');
-        }
-      });
+      console.log(`[MultiView Quality] Peer pin updated: ${pinnedCameraId}`);
+      reapplyAllLocalQualities();
     },
-    [applyEncodingQuality, remotePinnedCameraIdRef]
+    [reapplyAllLocalQualities, remotePinnedCameraIdRef]
   );
 
-  /**
-   * Xóa trạng thái hiển thị chất lượng khi đối phương rời phòng
-   */
   const resetLocalQualityModes = useCallback(() => {
     setLocalQualityModes({});
   }, []);
 
-  /**
-   * Dừng toàn bộ webcam, chia sẻ màn hình và micro cục bộ khi rời phòng / đóng tab
-   * để tắt hoàn toàn đèn báo phần cứng và giải phóng tài nguyên hệ điều hành.
-   */
   const stopAllLocalMedia = useCallback(() => {
     localCamerasRef.current.forEach(cam => cam.stream.getTracks().forEach(t => t.stop()));
     localCamerasRef.current = [];
@@ -520,6 +447,8 @@ export function useLocalMedia({
     initAudio,
     toggleMute,
     applyEncodingQuality,
+    resolveTargetQuality,
+    reapplyAllLocalQualities,
     addPhysicalCamera,
     addScreenShare,
     removeCamera,

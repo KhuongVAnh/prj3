@@ -9,7 +9,7 @@ import {
   WhiteboardObjectPatch,
   WhiteboardStroke,
   WhiteboardUpdateMode
-} from '../types';
+} from '../../../types';
 
 interface WhiteboardObjectsProps {
   strokes: WhiteboardStroke[];
@@ -94,7 +94,7 @@ function ObjectItem({
     try {
       target.setPointerCapture(event.pointerId);
     } catch (_) {
-      // Con trỏ không còn active thì vẫn theo pointermove gắn trực tiếp ở trên.
+      // Fallback to direct pointermove listeners when capture is unavailable
     }
   };
 
@@ -166,22 +166,22 @@ function ObjectItem({
           style={{ backgroundColor: stroke.fill || '#fef3c7' }}
         >
           <div
-            className={`h-6 shrink-0 flex items-center justify-between px-1.5 bg-black/5 ${
+            className={`h-6 shrink-0 flex items-center justify-between px-2 bg-black/5 ${
               interactive ? 'cursor-grab active:cursor-grabbing' : ''
             }`}
-            title="Kéo để di chuyển ghi chú"
+            title="Drag to move note"
             onPointerDown={event => {
               select(event);
               if (interactive) startDrag(event);
             }}
           >
-            <span className="text-[10px] font-medium text-ink-secondary">Ghi chú</span>
+            <span className="text-[11px] font-medium text-ink-secondary">Note</span>
           </div>
           {interactive ? (
             <textarea
               ref={textRef}
               value={draft}
-              placeholder="Viết ghi chú..."
+              placeholder="Write a note"
               maxLength={4000}
               onChange={event => {
                 const next = event.target.value.slice(0, 4000);
@@ -211,7 +211,7 @@ function ObjectItem({
             <textarea
               ref={textRef}
               value={draft}
-              placeholder="Nhập văn bản..."
+              placeholder="Type text"
               maxLength={4000}
               onChange={event => {
                 const next = event.target.value.slice(0, 4000);
@@ -253,7 +253,7 @@ function ObjectItem({
           className={`h-full w-full ${selected ? 'ring-2 ring-accent rounded-md' : ''} ${
             interactive ? 'cursor-grab active:cursor-grabbing' : ''
           }`}
-          title="Kéo để di chuyển ảnh"
+          title="Drag to move image"
           onPointerDown={event => {
             select(event);
             if (interactive) startDrag(event);
@@ -261,7 +261,7 @@ function ObjectItem({
         >
           <img
             src={stroke.imageData}
-            alt="Ảnh trên bảng trắng"
+            alt="Uploaded whiteboard graphic"
             draggable={false}
             className="w-full h-full object-fill pointer-events-none select-none rounded-md"
           />
@@ -272,21 +272,23 @@ function ObjectItem({
         <>
           <button
             type="button"
-            title="Xóa"
+            title="Delete item"
+            aria-label="Delete item"
             onPointerDown={event => event.stopPropagation()}
             onClick={event => {
               event.stopPropagation();
               onDelete(stroke.id);
             }}
-            className="absolute -top-2 -right-2 z-10 p-0.5 rounded-full bg-surface border border-line-subtle text-ink-secondary hover:text-red-600 shadow-sm"
+            className="absolute -top-2 -right-2 z-10 p-0.5 rounded-full bg-surface border border-line-subtle text-ink-secondary hover:text-red-600 shadow-control focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <X className="w-3 h-3" strokeWidth={2} />
+            <X className="w-3 h-3" strokeWidth={1.75} />
           </button>
           <button
             type="button"
-            title={stroke.tool === 'text' ? 'Đổi độ rộng' : 'Đổi kích thước'}
+            title={stroke.tool === 'text' ? 'Resize width' : 'Resize item'}
+            aria-label={stroke.tool === 'text' ? 'Resize width' : 'Resize item'}
             onPointerDown={startResize}
-            className={`absolute z-10 bg-surface border border-line-strong shadow-sm ${
+            className={`absolute z-10 bg-surface border border-line-strong shadow-control focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               stroke.tool === 'text'
                 ? 'top-1/2 -right-1.5 w-2 h-5 -translate-y-1/2 rounded-sm cursor-ew-resize'
                 : '-bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm cursor-nwse-resize'
@@ -295,12 +297,13 @@ function ObjectItem({
           {stroke.tool === 'text' && (
             <button
               type="button"
-              title="Kéo để di chuyển văn bản"
+              title="Drag to move text"
+              aria-label="Drag to move text"
               onPointerDown={event => {
                 select(event);
                 startDrag(event);
               }}
-              className="absolute top-1 -left-3 w-2 h-4 rounded-sm bg-line-strong cursor-grab active:cursor-grabbing"
+              className="absolute top-1 -left-3 w-2 h-4 rounded-sm bg-line-strong cursor-grab active:cursor-grabbing focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
           )}
         </>

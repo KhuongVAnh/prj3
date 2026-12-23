@@ -17,7 +17,7 @@ export class HealthController {
   getHealth() {
     return {
       status: 'ok',
-      service: 'OmniCam NestJS WebRTC Signaling Server',
+      service: 'MultiView WebRTC Signaling Server',
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date().toISOString(),
       activeRooms: this.roomService.getActiveRoomCount()

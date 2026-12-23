@@ -139,10 +139,10 @@ export function sanitizeCommittedStroke(
   authorId: string,
   authorName: string
 ): { ok: true; stroke: WhiteboardStroke } | { ok: false; reason: string } {
-  if (!data || typeof data !== 'object') return { ok: false, reason: 'Dữ liệu không hợp lệ.' };
+  if (!data || typeof data !== 'object') return { ok: false, reason: 'Invalid whiteboard payload' };
   const body = data as Record<string, unknown>;
   if (typeof body.id !== 'string' || !STROKE_ID.test(body.id)) {
-    return { ok: false, reason: 'Không lưu được nét vẽ.' };
+    return { ok: false, reason: 'Could not save stroke' };
   }
 
   const tool = body.tool as WhiteboardTool;
@@ -158,23 +158,23 @@ export function sanitizeCommittedStroke(
 
   if (PEN_TOOLS.has(tool)) {
     const points = sanitizePoints(body.points, 8000);
-    if (!points) return { ok: false, reason: 'Nét vẽ không hợp lệ.' };
+    if (!points) return { ok: false, reason: 'Invalid stroke points' };
     return { ok: true, stroke: { ...base, tool, points } };
   }
 
   if (SHAPE_TOOLS.has(tool)) {
     const points = sanitizePoints(body.points, 8);
-    if (!points || points.length < 2) return { ok: false, reason: 'Hình cần hai điểm.' };
+    if (!points || points.length < 2) return { ok: false, reason: 'Shapes require two points' };
     return {
       ok: true,
       stroke: { ...base, tool, points: [points[0], points[points.length - 1]] }
     };
   }
 
-  if (!OBJECT_TOOLS.has(tool)) return { ok: false, reason: 'Công cụ không được hỗ trợ.' };
+  if (!OBJECT_TOOLS.has(tool)) return { ok: false, reason: 'Unsupported drawing tool' };
 
   const points = sanitizePoints(body.points, 4);
-  if (!points) return { ok: false, reason: 'Thiếu vị trí đối tượng.' };
+  if (!points) return { ok: false, reason: 'Missing object position' };
   const fontSize = sanitizeFontSize(body.fontSize) ?? round4(32 / 1080);
   const width = sanitizeSpan(body.width) ?? (tool === 'note' ? 0.2 : 0.3);
 
@@ -215,10 +215,10 @@ export function sanitizeCommittedStroke(
   }
 
   if (!isAcceptedImageData(body.imageData)) {
-    return { ok: false, reason: 'Ảnh không đúng định dạng hoặc vượt quá dung lượng cho phép.' };
+    return { ok: false, reason: 'Unsupported image format or file too large' };
   }
   const height = sanitizeSpan(body.height);
-  if (!height) return { ok: false, reason: 'Ảnh thiếu kích thước.' };
+  if (!height) return { ok: false, reason: 'Image dimensions are missing' };
   return {
     ok: true,
     stroke: {

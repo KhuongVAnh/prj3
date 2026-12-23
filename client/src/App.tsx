@@ -2,14 +2,11 @@
  * ============================================================================
  * MODULE: CLIENT ROOT - APP COMPONENT & ROUTING
  * ============================================================================
- * Điều phối luồng màn hình chính giữa Lobby (Phòng chờ) và Room (Phòng gọi P2P):
- *  - Phân tích Query Parameter (?room=meet-xxx-xxx) trên URL khi người dùng mở link mời.
- *  - Cập nhật URL động qua HTML5 History API (pushState) không làm tải lại trang.
  */
 
-import React, { useState, useEffect } from 'react';
-import { Lobby } from './components/Lobby';
-import { Room } from './components/Room';
+import { useState, useEffect } from 'react';
+import { Lobby } from './features/lobby/Lobby';
+import { Room } from './features/room/components/Room';
 
 interface JoinConfig {
   roomId: string;
@@ -27,15 +24,8 @@ function getRoomFromUrl(): string {
 export function App() {
   const [initialRoomId, setInitialRoomId] = useState<string>(() => getRoomFromUrl());
   const [currentConfig, setCurrentConfig] = useState<JoinConfig | null>(null);
-  // Đánh dấu người dùng vừa chủ động rời phòng -> khi quay lại Lobby sẽ tắt sẵn camera/mic preview
   const [justLeftRoom, setJustLeftRoom] = useState<boolean>(false);
 
-  /**
-   * Lắng nghe nút Back của trình duyệt / thao tác vuốt quay lại trên điện thoại:
-   * Khi vào phòng ta gắn cờ { inRoom: true } vào History state; lúc người dùng bấm Back,
-   * state quay về trạng thái cũ (không có inRoom) -> lập tức unmount <Room /> để ngắt WebRTC ngay,
-   * kể cả trường hợp mở trực tiếp từ link mời đã có sẵn ?room=xxx trên URL.
-   */
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       const roomFromUrl = getRoomFromUrl();
@@ -49,9 +39,6 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  /**
-   * Chuyển từ Sảnh chờ (Lobby) vào Phòng gọi (Room) và đẩy mốc lịch sử { inRoom: true }
-   */
   const handleJoinRoom = (
     roomId: string,
     userName: string,
@@ -72,9 +59,6 @@ export function App() {
     });
   };
 
-  /**
-   * Rời phòng gọi: xóa trạng thái inRoom khỏi lịch sử hiện tại và quay về Lobby với cam/mic tắt sẵn
-   */
   const handleLeaveRoom = () => {
     if (window.history.state?.inRoom) {
       window.history.replaceState({ inRoom: false }, '', window.location.href);

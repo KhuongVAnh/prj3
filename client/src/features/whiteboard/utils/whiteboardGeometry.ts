@@ -3,7 +3,7 @@
  * Tọa độ lưu trên server vẫn là 0..1 để không phụ thuộc kích thước màn hình.
  */
 
-import { WhiteboardPoint, WhiteboardStroke, WhiteboardTool } from '../types';
+import { WhiteboardPoint, WhiteboardStroke, WhiteboardTool } from '../../../types';
 
 export const LOGICAL_WIDTH = 1920;
 export const LOGICAL_HEIGHT = 1080;
@@ -18,16 +18,16 @@ export const SHAPE_TOOLS: readonly WhiteboardTool[] = [
 ];
 
 export const FONT_SIZES = [
-  { label: 'Nhỏ', value: 22 / LOGICAL_HEIGHT },
-  { label: 'Vừa', value: 32 / LOGICAL_HEIGHT },
-  { label: 'Lớn', value: 48 / LOGICAL_HEIGHT }
+  { label: 'Small', short: 'S', value: 22 / LOGICAL_HEIGHT },
+  { label: 'Medium', short: 'M', value: 32 / LOGICAL_HEIGHT },
+  { label: 'Large', short: 'L', value: 48 / LOGICAL_HEIGHT }
 ];
 
 export const NOTE_COLORS = [
-  { name: 'Vàng', value: '#fef3c7' },
-  { name: 'Xanh dương', value: '#dbeafe' },
-  { name: 'Xanh lá', value: '#dcfce7' },
-  { name: 'Hồng', value: '#fce7f3' }
+  { name: 'Yellow', value: '#fef3c7' },
+  { name: 'Blue', value: '#dbeafe' },
+  { name: 'Green', value: '#dcfce7' },
+  { name: 'Pink', value: '#fce7f3' }
 ];
 
 export function isShapeTool(tool: string): boolean {
@@ -211,7 +211,7 @@ export function paintObjectsForExport(
     const fontPx = Math.max(14, (stroke.fontSize || 32 / LOGICAL_HEIGHT) * LOGICAL_HEIGHT);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    ctx.font = `${fontPx}px "Segoe UI", sans-serif`;
+    ctx.font = `${fontPx}px "Plus Jakarta Sans", "Segoe UI", sans-serif`;
     ctx.textBaseline = 'top';
     ctx.fillStyle = stroke.tool === 'note' ? '#111318' : stroke.color || '#111318';
 

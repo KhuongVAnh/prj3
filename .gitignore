@@ -1,8 +1,24 @@
+# Dependencies
 node_modules/
+
+# Build outputs
 dist/
-.DS_Store
-*.log
+server/dist/
+server/frontend/
+client/dist/
+*.tsbuildinfo
+
+# Environment files
 .env
 .env.local
+.env.*.local
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local tooling / generated docs
 .archify/
 docs/*.delivery.json

@@ -27,7 +27,7 @@ async function bootstrap() {
   await app.listen(port);
 
   console.log('================================================================');
-  console.log(`[NestJS] OmniCam Single Artifact Server đang chạy tại: http://localhost:${port}`);
+  console.log(`[NestJS] MultiView Single Artifact Server running at: http://localhost:${port}`);
   console.log(`[NestJS] Web Application (Frontend): http://localhost:${port}`);
   console.log(`[NestJS] API Health Check: http://localhost:${port}/health`);
   console.log(`[NestJS] WebSocket Signaling Gateway: ws://localhost:${port}/socket.io/`);

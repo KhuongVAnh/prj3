@@ -15,6 +15,7 @@ import {
   RoomData,
   RoomParticipant,
   CameraInfo,
+  MultiCamState,
   WhiteboardState,
   WhiteboardStroke,
   WhiteboardObjectPatch
@@ -112,6 +113,10 @@ export class RoomService {
           ownerName: null,
           showGrid: false,
           strokes: []
+        },
+        multiCam: {
+          ownerId: null,
+          ownerName: null
         }
       };
       this.rooms.set(roomId, room);
@@ -131,6 +136,9 @@ export class RoomService {
           this.socketToRoomMap.delete(existingSocketId);
           if (room.whiteboard.ownerId === existingSocketId) {
             room.whiteboard.ownerId = socketId;
+          }
+          if (room.multiCam.ownerId === existingSocketId) {
+            room.multiCam.ownerId = socketId;
           }
           this.rekeyRedo(room.id, existingSocketId, socketId);
           break;
@@ -162,7 +170,7 @@ export class RoomService {
     const participant: RoomParticipant = {
       id: socketId,
       clientId,
-      name: (userName || 'Khách').trim(),
+      name: (userName || 'Guest').trim(),
       joinedAt: Date.now(),
       isPolite,
       cameras: preservedCameras,
@@ -197,16 +205,60 @@ export class RoomService {
   }
 
   /**
-   * Cập nhật danh sách camera của một người tham gia
+   * Cập nhật danh sách camera của một người tham gia và thực thi khóa Multi-Cam:
+   * - Chỉ 1 người trong phòng được bật >1 webcam vật lý tại cùng thời điểm.
+   * - Người bật webcam thứ 2 đầu tiên giữ quyền `multiCam.ownerId` cho đến khi giảm về <=1 webcam hoặc rời phòng.
    */
-  public updateCameras(roomId: string, socketId: string, cameras: CameraInfo[]): boolean {
+  public updateCameras(
+    roomId: string,
+    socketId: string,
+    cameras: CameraInfo[]
+  ): {
+    ok: boolean;
+    multiCamChanged: boolean;
+    multiCam: MultiCamState;
+    reason?: string;
+  } {
     const room = this.getRoom(roomId);
-    if (!room) return false;
+    if (!room) {
+      return { ok: false, multiCamChanged: false, multiCam: { ownerId: null, ownerName: null }, reason: 'Room not found' };
+    }
     const participant = room.participants.get(socketId);
-    if (!participant) return false;
+    if (!participant) {
+      return { ok: false, multiCamChanged: false, multiCam: room.multiCam, reason: 'Participant not found' };
+    }
 
-    participant.cameras = cameras;
-    return true;
+    const safeCameras = Array.isArray(cameras) ? cameras : [];
+    const physicalCount = safeCameras.filter(c => c.type === 'physical').length;
+    const prevOwnerId = room.multiCam.ownerId;
+
+    if (physicalCount > 1) {
+      if (room.multiCam.ownerId && room.multiCam.ownerId !== socketId) {
+        return {
+          ok: false,
+          multiCamChanged: false,
+          multiCam: { ...room.multiCam },
+          reason: `Multi-camera mode is already active for ${room.multiCam.ownerName || 'peer'}`
+        };
+      }
+      room.multiCam = {
+        ownerId: socketId,
+        ownerName: participant.name
+      };
+    } else if (room.multiCam.ownerId === socketId) {
+      room.multiCam = {
+        ownerId: null,
+        ownerName: null
+      };
+    }
+
+    participant.cameras = safeCameras;
+    const multiCamChanged = prevOwnerId !== room.multiCam.ownerId;
+    return {
+      ok: true,
+      multiCamChanged,
+      multiCam: { ...room.multiCam }
+    };
   }
 
   /**
@@ -267,7 +319,7 @@ export class RoomService {
   ): { ok: true } | { ok: false; reason: string } {
     const room = this.getRoom(roomId);
     if (!room || !room.whiteboard.isOpen) {
-      return { ok: false, reason: 'Bảng trắng đang đóng.' };
+      return { ok: false, reason: 'Whiteboard is closed' };
     }
 
     if (stroke.tool === 'image') {
@@ -275,10 +327,10 @@ export class RoomService {
       const incoming = stroke.imageData?.length || 0;
       const used = images.reduce((sum, item) => sum + (item.imageData?.length || 0), 0);
       if (images.length >= MAX_IMAGES_PER_ROOM) {
-        return { ok: false, reason: 'Bảng trắng chỉ chứa tối đa 12 ảnh.' };
+        return { ok: false, reason: 'Whiteboard supports up to 12 images' };
       }
       if (used + incoming > MAX_IMAGE_DATA_PER_ROOM) {
-        return { ok: false, reason: 'Bảng trắng đã hết dung lượng ảnh.' };
+        return { ok: false, reason: 'Whiteboard image storage limit reached' };
       }
     }
 
@@ -405,7 +457,13 @@ export class RoomService {
   public leaveRoom(
     rawRoomId: string,
     socketId: string
-  ): { removed: boolean; remainingCount: number; peerName?: string; whiteboardClosed?: boolean } {
+  ): {
+    removed: boolean;
+    remainingCount: number;
+    peerName?: string;
+    whiteboardClosed?: boolean;
+    multiCamReleased?: boolean;
+  } {
     const roomId = this.sanitizeRoomId(rawRoomId);
     const room = this.rooms.get(roomId);
     this.socketToRoomMap.delete(socketId);
@@ -417,6 +475,7 @@ export class RoomService {
     const removed = room.participants.delete(socketId);
     const remainingCount = room.participants.size;
     let whiteboardClosed = false;
+    let multiCamReleased = false;
 
     // Nếu người đang giữ quyền bật bảng trắng rời phòng -> tự đóng & giải phóng quyền cho người còn lại
     if (remainingCount > 0 && room.whiteboard.isOpen && room.whiteboard.ownerId === socketId) {
@@ -424,6 +483,12 @@ export class RoomService {
       room.whiteboard.ownerId = null;
       room.whiteboard.ownerName = null;
       whiteboardClosed = true;
+    }
+
+    // Nếu người đang giữ quyền Multi-Cam rời phòng -> giải phóng quyền cho người còn lại
+    if (remainingCount > 0 && room.multiCam.ownerId === socketId) {
+      room.multiCam = { ownerId: null, ownerName: null };
+      multiCamReleased = true;
     }
 
     this.redoStacks.get(roomId)?.delete(socketId);
@@ -435,7 +500,7 @@ export class RoomService {
       this.clearStashedPatches(roomId);
     }
 
-    return { removed, remainingCount, peerName, whiteboardClosed };
+    return { removed, remainingCount, peerName, whiteboardClosed, multiCamReleased };
   }
 
   private patchKey(roomId: string, strokeId: string): string {

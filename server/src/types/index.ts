@@ -86,6 +86,11 @@ export interface WhiteboardState {
   strokes: WhiteboardStroke[];
 }
 
+export interface MultiCamState {
+  ownerId: string | null;
+  ownerName: string | null;
+}
+
 /**
  * Thông tin chi tiết của một luồng camera được phát từ phía client:
  */
@@ -119,6 +124,7 @@ export interface RoomData {
   createdAt: number;                            // Thời điểm tạo phòng (Unix timestamp)
   negotiationEpoch: number;                     // Bộ đếm phiên đàm phán WebRTC đồng bộ giữa 2 peer (chống lẫn gói cũ/mới)
   whiteboard: WhiteboardState;                  // Trạng thái Bảng trắng chung của phòng
+  multiCam: MultiCamState;                      // Khóa độc quyền người được phép bật >1 webcam vật lý
 }
 
 /**

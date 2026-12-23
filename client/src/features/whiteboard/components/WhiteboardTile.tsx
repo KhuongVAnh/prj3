@@ -1,40 +1,17 @@
 /**
  * ============================================================================
- * MODULE: CLIENT COMPONENTS - SHARED WHITEBOARD TILE (BẢNG TRẮNG TƯƠNG TÁC)
+ * MODULE: WHITEBOARD TILE (BẢNG TRẮNG TƯƠNG TÁC)
  * ============================================================================
- * Hiển thị như một khung tương tác ngang hàng với các luồng camera trong VideoGrid:
- *  - Hỗ trợ ghim tiêu điểm (Spotlight Pin) hoặc xem ở dạng lưới / thumbnail.
- *  - Chỉ 1 trong 2 người được bật/tắt bảng, nhưng CẢ 2 người đều vẽ song song được.
- *  - Chuẩn hóa tọa độ (0..1) trên không gian logic 16:9 (1920x1080).
- *  - Tẩy sử dụng lớp mực trong suốt (destination-out) để không xóa mất nền kẻ ô.
  */
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   PenTool,
-  Pencil,
-  Eraser,
-  Undo2,
-  Redo2,
-  Trash2,
-  Grid3X3,
-  Download,
   Pin,
   PinOff,
   Maximize2,
   Minimize2,
-  X,
-  Minus,
-  RectangleHorizontal,
-  Square,
-  Circle,
-  ArrowUpRight,
-  Type,
-  StickyNote,
-  ImagePlus,
-  AlignLeft,
-  AlignCenter,
-  AlignRight
+  X
 } from 'lucide-react';
 import {
   WhiteboardAlign,
@@ -44,7 +21,7 @@ import {
   WhiteboardStroke,
   WhiteboardTool,
   WhiteboardUpdateMode
-} from '../types';
+} from '../../../types';
 import {
   FONT_SIZES,
   LOGICAL_HEIGHT,
@@ -55,22 +32,10 @@ import {
   isShapeTool,
   paintObjectsForExport,
   renderShape
-} from './whiteboardGeometry';
-import { prepareWhiteboardImage } from './whiteboardImage';
+} from '../utils/whiteboardGeometry';
+import { prepareWhiteboardImage } from '../utils/whiteboardImage';
 import { WhiteboardObjects } from './WhiteboardObjects';
-
-const PEN_COLORS = [
-  { name: 'Đen', value: '#111318' },
-  { name: 'Đỏ', value: '#dc2626' },
-  { name: 'Xanh dương', value: '#2563eb' },
-  { name: 'Xanh lá', value: '#16a34a' }
-];
-
-const STROKE_SIZES = [
-  { label: 'Mảnh', value: 0.0022, dotClass: 'w-1.5 h-1.5' },
-  { label: 'Vừa', value: 0.0042, dotClass: 'w-2.5 h-2.5' },
-  { label: 'Đậm', value: 0.0082, dotClass: 'w-3.5 h-3.5' }
-];
+import { PEN_COLORS, STROKE_SIZES, WhiteboardToolbar } from './WhiteboardToolbar';
 
 export interface WhiteboardTileProps {
   roomId?: string;
@@ -197,7 +162,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
   const [boardHeight, setBoardHeight] = useState(480);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const imageInputRef = useRef<HTMLInputElement>(null);
+
   const strokesRef = useRef(strokes);
   const paintAllRef = useRef<() => void>(() => {});
   strokesRef.current = strokes;
@@ -418,7 +383,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       setSelectedId(id);
       setTool('image');
     } catch (error) {
-      setLocalNotice(error instanceof Error ? error.message : 'Không thêm được ảnh.');
+      setLocalNotice(error instanceof Error ? error.message : 'Could not insert image');
     }
   };
 
@@ -436,9 +401,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch (_) {
-      // Vẫn vẽ được nếu trình duyệt không giữ được pointer capture.
-    }
+    } catch (_) {}
     const strokeId = newId();
 
     activeStrokeRef.current = {
@@ -487,7 +450,6 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     }
 
     const prev = active.points[active.points.length - 1];
-
     if (prev && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.0015) {
       return;
     }
@@ -635,14 +597,16 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     paintObjectsForExport(ctx, strokesRef.current, images);
 
     const link = document.createElement('a');
-    link.download = `whiteboard-${roomId || 'omnicam'}.png`;
+    link.download = `multiview-whiteboard-${roomId || 'session'}.png`;
     link.href = exportCanvas.toDataURL('image/png');
     link.click();
   };
 
   const selectedStroke = strokes.find(item => item.id === selectedId) || null;
-  const showNotePalette = selectedStroke?.tool === 'note' || (tool === 'note' && selectedStroke?.tool !== 'text');
-  const showTextControls = selectedStroke?.tool === 'text' || (tool === 'text' && selectedStroke?.tool !== 'note');
+  const showNotePalette =
+    selectedStroke?.tool === 'note' || (tool === 'note' && selectedStroke?.tool !== 'text');
+  const showTextControls =
+    selectedStroke?.tool === 'text' || (tool === 'text' && selectedStroke?.tool !== 'note');
   const banner = localNotice || notice;
 
   const chooseTool = (next: WhiteboardTool) => {
@@ -675,11 +639,6 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
     setNoteFill(value);
     if (selectedStroke?.tool === 'note') onUpdateObject(selectedStroke.id, { fill: value }, 'now');
   };
-
-  const toolButtonClass = (active: boolean) =>
-    `p-1.5 rounded-lg transition-colors ${
-      active ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-muted'
-    }`;
 
   const cursorClass = isThumbnail
     ? 'pointer-events-none'
@@ -738,7 +697,10 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       />
 
       {banner && !isThumbnail && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-1.5 rounded-lg bg-surface border border-line-subtle shadow-dock text-xs text-ink-primary">
+        <div
+          role="status"
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-30 max-w-[90%] px-3 py-1.5 rounded-lg bg-surface border border-line-subtle shadow-dock text-xs text-ink-primary"
+        >
           {banner}
         </div>
       )}
@@ -746,9 +708,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       {isThumbnail ? (
         <>
           <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none z-20 gap-1.5">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-[11px] font-medium text-ink-primary pointer-events-auto max-w-[calc(100%-28px)]">
-              <PenTool className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-              <span className="truncate">Bảng trắng</span>
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-control text-[11px] font-medium text-ink-primary pointer-events-auto max-w-[calc(100%-28px)]">
+              <PenTool className="w-3 h-3 text-ink-secondary shrink-0" strokeWidth={1.75} />
+              <span className="truncate">Whiteboard</span>
             </div>
             {isOwner && onCloseWhiteboard && (
               <button
@@ -757,26 +719,27 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                   e.stopPropagation();
                   onCloseWhiteboard();
                 }}
-                title="Đóng bảng trắng"
-                className="p-1 rounded-lg bg-surface/95 hover:bg-red-50 text-ink-secondary hover:text-red-600 border border-line-subtle shadow-sm transition-colors pointer-events-auto"
+                title="Close whiteboard"
+                aria-label="Close whiteboard"
+                className="p-1 rounded-lg bg-surface/95 hover:bg-red-50 text-ink-secondary hover:text-red-600 border border-line-subtle shadow-control transition-colors pointer-events-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <X className="w-3 h-3" strokeWidth={2} />
+                <X className="w-3 h-3" strokeWidth={1.75} />
               </button>
             )}
           </div>
-          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-[10px] text-ink-secondary pointer-events-none z-20">
-            Nhấp để ghim
+          <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-control text-[11px] text-ink-secondary pointer-events-none z-20">
+            Click to pin
           </div>
         </>
       ) : (
         <>
           {/* Top Header */}
-          <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex items-center justify-between pointer-events-none z-20 gap-2">
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-xs font-medium text-ink-primary pointer-events-auto">
-              <PenTool className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-              <span>Bảng trắng</span>
+          <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none z-20 gap-2">
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-surface/95 border border-line-subtle shadow-control text-xs font-medium text-ink-primary pointer-events-auto">
+              <PenTool className="w-3.5 h-3.5 text-ink-secondary shrink-0" strokeWidth={1.75} />
+              <span>Whiteboard</span>
               <span className="text-[11px] text-ink-secondary border-l border-line-subtle pl-2 hidden sm:inline">
-                {isOwner ? 'Bạn mở' : `Mở bởi ${ownerName || 'đối phương'}`}
+                {isOwner ? 'Opened by you' : `Opened by ${ownerName || 'peer'}`}
               </span>
             </div>
 
@@ -788,8 +751,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                     e.stopPropagation();
                     onTogglePin('whiteboard');
                   }}
-                  title={isPinned ? 'Bỏ ghim' : 'Ghim bảng trắng'}
-                  className={`p-1.5 rounded-lg border shadow-sm transition-colors ${
+                  title={isPinned ? 'Unpin whiteboard' : 'Pin whiteboard'}
+                  aria-label={isPinned ? 'Unpin whiteboard' : 'Pin whiteboard'}
+                  className={`p-1.5 rounded-lg border shadow-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                     isPinned
                       ? 'bg-accent border-accent text-white'
                       : 'bg-surface/95 border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface'
@@ -806,8 +770,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                title={isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
-                className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface shadow-sm transition-colors"
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface shadow-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {isFullscreen ? (
                   <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -823,8 +788,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                     e.stopPropagation();
                     onCloseWhiteboard();
                   }}
-                  title="Đóng bảng trắng"
-                  className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-red-600 hover:bg-red-50 hover:border-red-200 shadow-sm transition-colors"
+                  title="Close whiteboard"
+                  aria-label="Close whiteboard"
+                  className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-red-600 hover:bg-red-50 hover:border-red-200 shadow-control transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
@@ -832,193 +798,29 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
             </div>
           </div>
 
-          {/* Bottom Drawing Toolbar */}
-          <div
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            data-whiteboard-toolbar
-            className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-2 py-1.5 rounded-xl bg-surface/95 border border-line-subtle shadow-dock max-w-[min(96%,760px)] max-h-[46%] overflow-y-auto"
-          >
-            <div className="flex items-center gap-0.5 pr-1.5 border-r border-line-subtle">
-              <button type="button" title="Bút vẽ" aria-pressed={tool === 'pen'} onClick={() => chooseTool('pen')} className={toolButtonClass(tool === 'pen')}>
-                <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Tẩy" aria-pressed={tool === 'eraser'} onClick={() => chooseTool('eraser')} className={toolButtonClass(tool === 'eraser')}>
-                <Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
-              <button type="button" title="Đường thẳng" aria-pressed={tool === 'line'} onClick={() => chooseTool('line')} className={toolButtonClass(tool === 'line')}>
-                <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Hình chữ nhật" aria-pressed={tool === 'rect'} onClick={() => chooseTool('rect')} className={toolButtonClass(tool === 'rect')}>
-                <RectangleHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Hình vuông" aria-pressed={tool === 'square'} onClick={() => chooseTool('square')} className={toolButtonClass(tool === 'square')}>
-                <Square className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Hình tròn" aria-pressed={tool === 'circle'} onClick={() => chooseTool('circle')} className={toolButtonClass(tool === 'circle')}>
-                <Circle className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Hình elip" aria-pressed={tool === 'ellipse'} onClick={() => chooseTool('ellipse')} className={toolButtonClass(tool === 'ellipse')}>
-                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.75">
-                  <ellipse cx="12" cy="12" rx="8" ry="5" />
-                </svg>
-              </button>
-              <button type="button" title="Mũi tên" aria-pressed={tool === 'arrow'} onClick={() => chooseTool('arrow')} className={toolButtonClass(tool === 'arrow')}>
-                <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
-              <button type="button" title="Văn bản" aria-pressed={tool === 'text'} onClick={() => chooseTool('text')} className={toolButtonClass(tool === 'text')}>
-                <Type className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button type="button" title="Giấy ghi chú" aria-pressed={tool === 'note'} onClick={() => chooseTool('note')} className={toolButtonClass(tool === 'note')}>
-                <StickyNote className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                title="Tải ảnh lên"
-                aria-pressed={tool === 'image'}
-                onClick={() => {
-                  setTool('image');
-                  imageInputRef.current?.click();
-                }}
-                className={toolButtonClass(tool === 'image')}
-              >
-                <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-                className="hidden"
-                onChange={event => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (file) void placeImage(file);
-                }}
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 px-1.5 border-r border-line-subtle">
-              {(showNotePalette ? NOTE_COLORS : PEN_COLORS).map(c => (
-                <button
-                  key={c.value}
-                  type="button"
-                  title={showNotePalette ? `Nền ghi chú ${c.name}` : `Màu ${c.name}`}
-                  onClick={() => (showNotePalette ? applyNoteFill(c.value) : applyInk(c.value))}
-                  className={`w-4 h-4 rounded-full border transition-transform ${
-                    (showNotePalette ? noteFill : color) === c.value
-                      ? 'border-white scale-110 ring-2 ring-accent'
-                      : 'border-black/15 hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: c.value }}
-                />
-              ))}
-            </div>
-
-            <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
-              {showTextControls || showNotePalette ? (
-                <>
-                  {FONT_SIZES.map(item => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      title={`Cỡ chữ ${item.label}`}
-                      onClick={() => applyFontSize(item.value)}
-                      className={`px-1.5 h-6 rounded-lg text-[10px] font-semibold transition-colors ${
-                        Math.abs(fontSize - item.value) < 0.002
-                          ? 'bg-accent-soft text-accent ring-1 ring-accent'
-                          : 'text-ink-secondary hover:bg-surface-muted'
-                      }`}
-                    >
-                      {item.label === 'Nhỏ' ? 'A' : item.label === 'Vừa' ? 'A+' : 'A++'}
-                    </button>
-                  ))}
-                  {showTextControls && (
-                    <>
-                      <button type="button" title="Căn trái" onClick={() => applyAlign('left')} className={toolButtonClass(align === 'left')}>
-                        <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                      <button type="button" title="Căn giữa" onClick={() => applyAlign('center')} className={toolButtonClass(align === 'center')}>
-                        <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                      <button type="button" title="Căn phải" onClick={() => applyAlign('right')} className={toolButtonClass(align === 'right')}>
-                        <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                    </>
-                  )}
-                </>
-              ) : (
-                STROKE_SIZES.map(s => (
-                  <button
-                    key={s.label}
-                    type="button"
-                    title={`Nét ${s.label}`}
-                    onClick={() => setSize(s.value)}
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
-                      size === s.value
-                        ? 'bg-accent-soft text-accent ring-1 ring-accent'
-                        : 'text-ink-secondary hover:bg-surface-muted'
-                    }`}
-                  >
-                    <span className={`rounded-full bg-current ${s.dotClass}`} />
-                  </button>
-                ))
-              )}
-            </div>
-
-            <button
-              type="button"
-              title="Hoàn tác"
-              onClick={onUndo}
-              className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
-            >
-              <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              title="Làm lại"
-              onClick={onRedo}
-              className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
-            >
-              <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-
-            <button
-              type="button"
-              title={showGrid ? 'Ẩn kẻ ô' : 'Hiện nền kẻ ô ly'}
-              onClick={onToggleGrid}
-              className={`p-1.5 rounded-lg transition-colors ${
-                showGrid
-                  ? 'bg-accent text-white'
-                  : 'text-ink-secondary hover:text-ink-primary hover:bg-surface-muted'
-              }`}
-            >
-              <Grid3X3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-
-            <button
-              type="button"
-              title="Xóa toàn bộ bảng trắng"
-              onClick={onClear}
-              className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-
-            <button
-              type="button"
-              title="Tải ảnh PNG"
-              onClick={handleDownloadPng}
-              className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-          </div>
+          <WhiteboardToolbar
+            tool={tool}
+            color={color}
+            size={size}
+            fontSize={fontSize}
+            align={align}
+            noteFill={noteFill}
+            showGrid={showGrid}
+            showNotePalette={showNotePalette}
+            showTextControls={showTextControls}
+            onChooseTool={chooseTool}
+            onApplyInk={applyInk}
+            onApplyNoteFill={applyNoteFill}
+            onChangeSize={setSize}
+            onApplyFontSize={applyFontSize}
+            onApplyAlign={applyAlign}
+            onSelectImageFile={(file) => void placeImage(file)}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            onToggleGrid={onToggleGrid}
+            onClear={onClear}
+            onDownloadPng={handleDownloadPng}
+          />
         </>
       )}
     </div>

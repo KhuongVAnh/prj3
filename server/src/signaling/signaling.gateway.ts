@@ -73,7 +73,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     @MessageBody() data: { roomId: string; userName: string; clientId?: string }
   ) {
     const cleanRoomId = this.roomService.sanitizeRoomId(data?.roomId);
-    const userName = (data?.userName || 'Khách').trim();
+    const userName = (data?.userName || 'Guest').trim();
     const clientId = typeof data?.clientId === 'string' && data.clientId.trim() ? data.clientId.trim() : undefined;
 
     // Lưu username vào socket data để truy xuất khi chat/ngắt kết nối
@@ -126,7 +126,8 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
       isPolite: participant.isPolite,
       epoch: room.negotiationEpoch,
       peers: existingPeers,
-      whiteboard: room.whiteboard
+      whiteboard: room.whiteboard,
+      multiCam: room.multiCam
     });
 
     // Thông báo cho người đang có trong phòng biết có người mới vào
@@ -136,6 +137,11 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
       isPolite: participant.isPolite,
       epoch: room.negotiationEpoch
     });
+
+    // Nếu tab vừa reconnect đang giữ quyền Multi-Cam -> đồng bộ lại ownerId mới cho đối phương
+    if (result.replacedSocketId && room.multiCam.ownerId === client.id) {
+      this.server.to(cleanRoomId).emit('multicam-state-updated', room.multiCam);
+    }
   }
 
   /**
@@ -271,11 +277,23 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     const roomId = this.roomService.getRoomIdBySocketId(client.id);
     if (!roomId) return;
 
-    this.roomService.updateCameras(roomId, client.id, data.cameras);
+    const result = this.roomService.updateCameras(roomId, client.id, data.cameras);
+    if (!result.ok) {
+      client.emit('multicam-lock-rejected', {
+        reason: result.reason,
+        multiCam: result.multiCam
+      });
+      return;
+    }
+
     client.to(roomId).emit('peer-camera-updated', {
       peerId: client.id,
       cameras: data.cameras
     });
+
+    if (result.multiCamChanged) {
+      this.server.to(roomId).emit('multicam-state-updated', result.multiCam);
+    }
   }
 
   /**
@@ -566,7 +584,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
       (params.roomId ? this.roomService.sanitizeRoomId(params.roomId) : null);
     if (!roomId) return false;
 
-    const { removed, remainingCount, peerName, whiteboardClosed } = this.roomService.leaveRoom(
+    const { removed, remainingCount, peerName, whiteboardClosed, multiCamReleased } = this.roomService.leaveRoom(
       roomId,
       targetSocketId
     );
@@ -590,10 +608,17 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
       }
     }
 
+    if (multiCamReleased) {
+      this.server.to(roomId).emit('multicam-state-updated', {
+        ownerId: null,
+        ownerName: null
+      });
+    }
+
     // Báo ngay cho người còn lại trong phòng để đóng RTCPeerConnection & ngừng gửi video
     this.server.to(roomId).emit('peer-left', {
       peerId: targetSocketId,
-      peerName: peerName || 'Khách'
+      peerName: peerName || 'Guest'
     });
     return true;
   }
@@ -605,7 +630,7 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
     const roomId = this.roomService.getRoomIdBySocketId(client.id);
     if (!roomId) return;
 
-    const { removed, remainingCount, peerName, whiteboardClosed } = this.roomService.leaveRoom(
+    const { removed, remainingCount, peerName, whiteboardClosed, multiCamReleased } = this.roomService.leaveRoom(
       roomId,
       client.id
     );
@@ -628,9 +653,16 @@ export class SignalingGateway implements OnGatewayConnection, OnGatewayDisconnec
         }
       }
 
+      if (multiCamReleased) {
+        client.to(roomId).emit('multicam-state-updated', {
+          ownerId: null,
+          ownerName: null
+        });
+      }
+
       client.to(roomId).emit('peer-left', {
         peerId: client.id,
-        peerName: peerName || client.data.userName || 'Khách'
+        peerName: peerName || client.data.userName || 'Guest'
       });
     }
 
