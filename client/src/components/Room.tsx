@@ -73,6 +73,10 @@ export const Room: React.FC<RoomProps> = ({
     emitWhiteboardLive,
     commitWhiteboardStroke,
     undoWhiteboard,
+    redoWhiteboard,
+    updateWhiteboardObject,
+    deleteWhiteboardObject,
+    whiteboardNotice,
     clearWhiteboard,
     toggleWhiteboardGrid,
     registerWhiteboardLiveHandler
@@ -368,6 +372,10 @@ export const Room: React.FC<RoomProps> = ({
           onWhiteboardLiveDraw={emitWhiteboardLive}
           onWhiteboardCommitStroke={commitWhiteboardStroke}
           onWhiteboardUndo={undoWhiteboard}
+          onWhiteboardRedo={redoWhiteboard}
+          onWhiteboardUpdateObject={updateWhiteboardObject}
+          onWhiteboardDeleteObject={deleteWhiteboardObject}
+          whiteboardNotice={whiteboardNotice}
           onWhiteboardClear={clearWhiteboard}
           onWhiteboardToggleGrid={toggleWhiteboardGrid}
           registerWhiteboardLiveHandler={registerWhiteboardLiveHandler}

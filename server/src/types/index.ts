@@ -25,10 +25,25 @@ export interface WhiteboardPoint {
   y: number;
 }
 
-export type WhiteboardTool = 'pen' | 'eraser';
+export type WhiteboardAlign = 'left' | 'center' | 'right';
+
+export type WhiteboardTool =
+  | 'pen'
+  | 'eraser'
+  | 'line'
+  | 'rect'
+  | 'square'
+  | 'circle'
+  | 'ellipse'
+  | 'arrow'
+  | 'text'
+  | 'note'
+  | 'image';
 
 /**
- * Một nét vẽ đã hoàn thành trên Bảng trắng chung
+ * Một nét vẽ hoặc đối tượng đã hoàn thành trên Bảng trắng chung.
+ * Hình học dùng 2 điểm. Chữ, ghi chú và ảnh dùng điểm gốc cùng width/height.
+ * imageData chỉ có trên ảnh và chỉ gửi một lần khi tạo.
  */
 export interface WhiteboardStroke {
   id: string;
@@ -38,6 +53,24 @@ export interface WhiteboardStroke {
   color: string;
   size: number;
   points: WhiteboardPoint[];
+  text?: string;
+  fontSize?: number;
+  align?: WhiteboardAlign;
+  fill?: string;
+  width?: number;
+  height?: number;
+  imageData?: string;
+}
+
+export interface WhiteboardObjectPatch {
+  points?: WhiteboardPoint[];
+  text?: string;
+  fontSize?: number;
+  align?: WhiteboardAlign;
+  color?: string;
+  fill?: string;
+  width?: number;
+  height?: number;
 }
 
 /**

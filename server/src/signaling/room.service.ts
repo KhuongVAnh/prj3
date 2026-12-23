@@ -16,9 +16,15 @@ import {
   RoomParticipant,
   CameraInfo,
   WhiteboardState,
-  WhiteboardStroke
+  WhiteboardStroke,
+  WhiteboardObjectPatch
 } from '../types';
 import { SERVER_CONFIG } from '../config';
+import {
+  MAX_IMAGE_DATA_PER_ROOM,
+  MAX_IMAGES_PER_ROOM,
+  applyObjectPatch
+} from './whiteboardPayload';
 
 @Injectable()
 export class RoomService {
@@ -27,6 +33,12 @@ export class RoomService {
 
   // Bản đồ tra cứu nhanh: socketId -> roomId
   private socketToRoomMap: Map<string, string> = new Map();
+
+  // Redo theo phòng rồi theo người: hoàn tác / xóa đối tượng có thể làm lại
+  private redoStacks: Map<string, Map<string, { stroke: WhiteboardStroke; index: number }[]>> = new Map();
+
+  // Bản vá đến trước khi nét được lưu (kéo thả rất nhanh sau khi tạo)
+  private stashedPatches: Map<string, WhiteboardObjectPatch> = new Map();
 
   /**
    * Chuẩn hóa mã phòng (chuyển chữ thường, cắt bỏ khoảng trắng)
@@ -120,6 +132,7 @@ export class RoomService {
           if (room.whiteboard.ownerId === existingSocketId) {
             room.whiteboard.ownerId = socketId;
           }
+          this.rekeyRedo(room.id, existingSocketId, socketId);
           break;
         }
       }
@@ -245,20 +258,47 @@ export class RoomService {
   }
 
   /**
-   * Lưu nét vẽ đã hoàn thành vào phòng (giới hạn 2000 nét để bảo vệ bộ nhớ)
+   * Lưu nét vẽ hoặc đối tượng đã hoàn thành vào phòng (giới hạn 2000 phần tử).
+   * Nét mới của một người xóa ngăn xếp redo của chính người đó.
    */
-  public addWhiteboardStroke(roomId: string, stroke: WhiteboardStroke): boolean {
+  public addWhiteboardStroke(
+    roomId: string,
+    stroke: WhiteboardStroke
+  ): { ok: true } | { ok: false; reason: string } {
     const room = this.getRoom(roomId);
-    if (!room || !room.whiteboard.isOpen) return false;
+    if (!room || !room.whiteboard.isOpen) {
+      return { ok: false, reason: 'Bảng trắng đang đóng.' };
+    }
+
+    if (stroke.tool === 'image') {
+      const images = room.whiteboard.strokes.filter(item => item.tool === 'image');
+      const incoming = stroke.imageData?.length || 0;
+      const used = images.reduce((sum, item) => sum + (item.imageData?.length || 0), 0);
+      if (images.length >= MAX_IMAGES_PER_ROOM) {
+        return { ok: false, reason: 'Bảng trắng chỉ chứa tối đa 12 ảnh.' };
+      }
+      if (used + incoming > MAX_IMAGE_DATA_PER_ROOM) {
+        return { ok: false, reason: 'Bảng trắng đã hết dung lượng ảnh.' };
+      }
+    }
+
     if (room.whiteboard.strokes.length >= 2000) {
       room.whiteboard.strokes.shift();
     }
+
+    const stashed = this.stashedPatches.get(this.patchKey(room.id, stroke.id));
+    if (stashed) {
+      applyObjectPatch(stroke, stashed);
+      this.stashedPatches.delete(this.patchKey(room.id, stroke.id));
+    }
+
     room.whiteboard.strokes.push(stroke);
-    return true;
+    this.redoStacks.get(room.id)?.delete(stroke.authorId);
+    return { ok: true };
   }
 
   /**
-   * Hoàn tác nét vẽ gần nhất của chính người gọi
+   * Hoàn tác nét hoặc đối tượng gần nhất của chính người gọi
    */
   public undoWhiteboardStroke(roomId: string, socketId: string): string | null {
     const room = this.getRoom(roomId);
@@ -268,10 +308,73 @@ export class RoomService {
     for (let i = strokes.length - 1; i >= 0; i--) {
       if (strokes[i].authorId === socketId) {
         const [removed] = strokes.splice(i, 1);
+        this.pushRedo(room.id, socketId, removed, i);
         return removed.id;
       }
     }
     return null;
+  }
+
+  /**
+   * Làm lại nét hoặc đối tượng vừa hoàn tác / vừa xóa bởi chính người gọi
+   */
+  public redoWhiteboardStroke(
+    roomId: string,
+    socketId: string
+  ): { stroke: WhiteboardStroke; index: number } | null {
+    const room = this.getRoom(roomId);
+    if (!room || !room.whiteboard.isOpen) return null;
+
+    const stack = this.redoStacks.get(room.id)?.get(socketId);
+    if (!stack || stack.length === 0) return null;
+
+    while (stack.length > 0) {
+      const entry = stack[stack.length - 1];
+      if (room.whiteboard.strokes.some(item => item.id === entry.stroke.id)) {
+        stack.pop();
+        continue;
+      }
+      stack.pop();
+      const index = Math.max(0, Math.min(entry.index, room.whiteboard.strokes.length));
+      room.whiteboard.strokes.splice(index, 0, entry.stroke);
+      return { stroke: entry.stroke, index };
+    }
+    return null;
+  }
+
+  /**
+   * Cập nhật chữ, ghi chú hoặc ảnh. Không nhận lại dữ liệu ảnh.
+   */
+  public updateWhiteboardObject(roomId: string, strokeId: string, patch: WhiteboardObjectPatch): boolean {
+    const room = this.getRoom(roomId);
+    if (!room || !room.whiteboard.isOpen || !strokeId) return false;
+
+    const stroke = room.whiteboard.strokes.find(item => item.id === strokeId);
+    if (!stroke) {
+      const key = this.patchKey(room.id, strokeId);
+      this.stashedPatches.set(key, { ...this.stashedPatches.get(key), ...patch });
+      return false;
+    }
+    if (stroke.tool !== 'text' && stroke.tool !== 'note' && stroke.tool !== 'image') return false;
+    applyObjectPatch(stroke, patch);
+    return true;
+  }
+
+  /**
+   * Xóa một chữ, ghi chú hoặc ảnh. Redo của người xóa sẽ khôi phục được.
+   */
+  public removeWhiteboardObject(roomId: string, socketId: string, strokeId: string): boolean {
+    const room = this.getRoom(roomId);
+    if (!room || !room.whiteboard.isOpen) return false;
+
+    const index = room.whiteboard.strokes.findIndex(item => item.id === strokeId);
+    if (index < 0) return false;
+    const stroke = room.whiteboard.strokes[index];
+    if (stroke.tool !== 'text' && stroke.tool !== 'note' && stroke.tool !== 'image') return false;
+
+    const [removed] = room.whiteboard.strokes.splice(index, 1);
+    this.pushRedo(room.id, socketId, removed, index);
+    return true;
   }
 
   /**
@@ -281,6 +384,8 @@ export class RoomService {
     const room = this.getRoom(roomId);
     if (!room || !room.whiteboard.isOpen) return false;
     room.whiteboard.strokes = [];
+    this.redoStacks.delete(room.id);
+    this.clearStashedPatches(room.id);
     return true;
   }
 
@@ -321,11 +426,46 @@ export class RoomService {
       whiteboardClosed = true;
     }
 
+    this.redoStacks.get(roomId)?.delete(socketId);
+
     // Tự động thu hồi tài nguyên nếu phòng trống
     if (remainingCount === 0) {
       this.rooms.delete(roomId);
+      this.redoStacks.delete(roomId);
+      this.clearStashedPatches(roomId);
     }
 
     return { removed, remainingCount, peerName, whiteboardClosed };
+  }
+
+  private patchKey(roomId: string, strokeId: string): string {
+    return `${roomId}::${strokeId}`;
+  }
+
+  private clearStashedPatches(roomId: string): void {
+    const prefix = `${roomId}::`;
+    for (const key of this.stashedPatches.keys()) {
+      if (key.startsWith(prefix)) this.stashedPatches.delete(key);
+    }
+  }
+
+  private pushRedo(roomId: string, socketId: string, stroke: WhiteboardStroke, index: number): void {
+    let roomStacks = this.redoStacks.get(roomId);
+    if (!roomStacks) {
+      roomStacks = new Map();
+      this.redoStacks.set(roomId, roomStacks);
+    }
+    const stack = roomStacks.get(socketId) || [];
+    stack.push({ stroke, index });
+    if (stack.length > 30) stack.shift();
+    roomStacks.set(socketId, stack);
+  }
+
+  private rekeyRedo(roomId: string, fromSocketId: string, toSocketId: string): void {
+    const roomStacks = this.redoStacks.get(roomId);
+    const stack = roomStacks?.get(fromSocketId);
+    if (!roomStacks || !stack) return;
+    roomStacks.delete(fromSocketId);
+    roomStacks.set(toSocketId, stack);
   }
 }
