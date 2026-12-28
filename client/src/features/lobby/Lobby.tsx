@@ -19,7 +19,13 @@ import {
 interface LobbyProps {
   initialRoomId: string;
   startMediaOff?: boolean;
-  onJoinRoom: (roomId: string, userName: string, initialAudio: boolean, initialVideo: boolean) => void;
+  onJoinRoom: (
+    roomId: string,
+    userName: string,
+    initialAudio: boolean,
+    initialVideo: boolean,
+    initialVideoDeviceId?: string
+  ) => void;
 }
 
 const generateRandomRoomCode = () =>
@@ -43,6 +49,7 @@ export const Lobby: React.FC<LobbyProps> = ({
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
+  const previewVideoDeviceIdRef = useRef<string | undefined>(undefined);
   const animFrameRef = useRef<number | null>(null);
   const meterBarRef = useRef<HTMLDivElement>(null);
   const meterTextRef = useRef<HTMLSpanElement>(null);
@@ -117,16 +124,41 @@ export const Lobby: React.FC<LobbyProps> = ({
       setIsStartingMedia(isVideoEnabled);
 
       try {
+        let fallbackNotice: string | null = null;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: isVideoEnabled ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : false,
             audio: isAudioEnabled
           });
         } catch (_) {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: isVideoEnabled ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
-            audio: isAudioEnabled
-          });
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: isVideoEnabled ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+              audio: isAudioEnabled
+            });
+          } catch (combinedErr: any) {
+            const permissionDenied =
+              combinedErr?.name === 'NotAllowedError' || combinedErr?.name === 'PermissionDeniedError';
+            if (!permissionDenied && isVideoEnabled && isAudioEnabled) {
+              try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                  video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+                  audio: false
+                });
+                fallbackNotice = 'Microphone unavailable — switched to camera only';
+                if (!cancelled) setIsAudioEnabled(false);
+              } catch (__) {
+                stream = await navigator.mediaDevices.getUserMedia({
+                  video: false,
+                  audio: true
+                });
+                fallbackNotice = 'Camera unavailable or in use — switched to microphone only';
+                if (!cancelled) setIsVideoEnabled(false);
+              }
+            } else {
+              throw combinedErr;
+            }
+          }
         }
 
         if (cancelled) {
@@ -134,7 +166,16 @@ export const Lobby: React.FC<LobbyProps> = ({
           return;
         }
 
+        if (fallbackNotice) {
+          setDeviceError(fallbackNotice);
+        }
+
         previewStreamRef.current = stream;
+        const activeVideoTrack = stream.getVideoTracks()[0];
+        const detectedDeviceId = activeVideoTrack?.getSettings?.().deviceId;
+        if (detectedDeviceId) {
+          previewVideoDeviceIdRef.current = detectedDeviceId;
+        }
         setPreviewStream(stream);
         setIsStartingMedia(false);
 
@@ -220,11 +261,20 @@ export const Lobby: React.FC<LobbyProps> = ({
     const finalName = userName.trim() || 'Guest';
     localStorage.setItem('multiview_user_name', finalName);
 
+    const activeTrackDeviceId =
+      previewStream?.getVideoTracks()[0]?.getSettings?.().deviceId || previewVideoDeviceIdRef.current;
+
     if (previewStream) {
       previewStream.getTracks().forEach(t => t.stop());
     }
 
-    onJoinRoom(finalRoom, finalName, isAudioEnabled, isVideoEnabled);
+    onJoinRoom(
+      finalRoom,
+      finalName,
+      isAudioEnabled,
+      isVideoEnabled,
+      isVideoEnabled ? activeTrackDeviceId : undefined
+    );
   };
 
   const handleCreateNewRoom = () => {

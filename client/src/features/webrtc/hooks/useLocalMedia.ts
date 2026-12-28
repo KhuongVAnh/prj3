@@ -125,6 +125,7 @@ export function useLocalMedia({
         if (!localAudioTrackRef.current) {
           isMutedRef.current = true;
           setIsMuted(true);
+          socketRef.current?.emit('mic-state-update', { isMuted: true });
         }
         return null;
       } finally {
@@ -288,6 +289,10 @@ export function useLocalMedia({
           active: true
         };
 
+        track.onended = () => {
+          removeCamera(cameraId);
+        };
+
         localCamerasRef.current = [...localCamerasRef.current, newCam];
         setLocalCameras(localCamerasRef.current);
 
@@ -311,8 +316,16 @@ export function useLocalMedia({
   const removeCamera = useCallback(
     (cameraId: string) => {
       const target = localCamerasRef.current.find(c => c.id === cameraId);
+      const hasSender = cameraSendersRef.current.has(cameraId);
+      if (!target && !hasSender) {
+        return;
+      }
+
       if (target) {
-        target.stream.getTracks().forEach(t => t.stop());
+        target.stream.getTracks().forEach(t => {
+          t.onended = null;
+          t.stop();
+        });
       }
 
       localCamerasRef.current = localCamerasRef.current.filter(c => c.id !== cameraId);
@@ -411,8 +424,14 @@ export function useLocalMedia({
   }, []);
 
   const stopAllLocalMedia = useCallback(() => {
-    localCamerasRef.current.forEach(cam => cam.stream.getTracks().forEach(t => t.stop()));
+    localCamerasRef.current.forEach(cam =>
+      cam.stream.getTracks().forEach(t => {
+        t.onended = null;
+        t.stop();
+      })
+    );
     localCamerasRef.current = [];
+    setLocalCameras([]);
     cameraSendersRef.current.clear();
     audioSenderRef.current = null;
     audioInitPromiseRef.current = null;

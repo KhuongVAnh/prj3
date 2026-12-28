@@ -58,6 +58,9 @@ export const VideoTile: React.FC<VideoTileProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<string>(label);
+  labelRef.current = label;
+
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isVideoActive, setIsVideoActive] = useState(true);
   const [hasFrame, setHasFrame] = useState<boolean>(isLocal);
@@ -65,30 +68,56 @@ export const VideoTile: React.FC<VideoTileProps> = ({
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
+    let receivedFrame = isLocal;
     setHasFrame(isLocal);
     setResolution(null);
+
     const video = videoRef.current;
-    if (video && stream) {
-      video.srcObject = stream;
+    const tryPlayVideo = () => {
+      if (!video || !video.srcObject) return;
       video.play().catch(e => {
         if (e?.name !== 'AbortError') {
-          console.warn(`[MultiView VideoTile] Autoplay failed for ${label}:`, e);
+          console.warn(`[MultiView VideoTile] Autoplay failed for ${labelRef.current}:`, e);
         }
       });
+    };
+
+    if (video && stream) {
+      video.srcObject = stream;
+      tryPlayVideo();
     }
 
     const track = stream ? stream.getVideoTracks()[0] : null;
 
+    const updateResolution = () => {
+      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+        receivedFrame = true;
+        setResolution(prev => (prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+        setHasFrame(true);
+        onAspectRatioChange?.(id, w / h);
+      }
+    };
+
     const checkTrackState = () => {
-      if (track) {
-        const active = track.enabled && !track.muted && track.readyState !== 'ended';
-        setIsVideoActive(active);
-        if (!active && !isLocal) {
-          setHasFrame(false);
-        }
-      } else {
+      if (!track) {
         setIsVideoActive(false);
         setHasFrame(false);
+        return;
+      }
+
+      const isLiveAndEnabled = track.enabled && track.readyState !== 'ended';
+      // Once frames are already rendered (e.g. static screen share at 0fps or brief RTP jitter),
+      // keep showing the decoded video instead of blanking out on transient WebRTC track.muted events.
+      const active = isLiveAndEnabled && (!track.muted || receivedFrame);
+      setIsVideoActive(active);
+
+      if (isLiveAndEnabled && !track.muted) {
+        if (video && video.paused) {
+          tryPlayVideo();
+        }
+        updateResolution();
       }
     };
 
@@ -100,16 +129,6 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         onAspectRatioChange?.(id, r);
       }
     }
-
-    const updateResolution = () => {
-      if (video && video.videoWidth && video.videoHeight) {
-        const w = video.videoWidth;
-        const h = video.videoHeight;
-        setResolution({ width: w, height: h });
-        setHasFrame(true);
-        onAspectRatioChange?.(id, w / h);
-      }
-    };
 
     const handleVideoPlaying = () => {
       updateResolution();
@@ -124,7 +143,8 @@ export const VideoTile: React.FC<VideoTileProps> = ({
       video.addEventListener('resize', updateResolution);
       video.addEventListener('playing', handleVideoPlaying);
       video.addEventListener('loadeddata', handleVideoPlaying);
-      if (video.videoWidth && video.videoHeight) {
+      video.addEventListener('timeupdate', updateResolution);
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
         updateResolution();
       }
     }
@@ -141,6 +161,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         video.removeEventListener('resize', updateResolution);
         video.removeEventListener('playing', handleVideoPlaying);
         video.removeEventListener('loadeddata', handleVideoPlaying);
+        video.removeEventListener('timeupdate', updateResolution);
         video.srcObject = null;
       }
       if (track) {
@@ -149,7 +170,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         track.removeEventListener('ended', checkTrackState);
       }
     };
-  }, [stream, label, id, isLocal, onAspectRatioChange]);
+  }, [stream, id, isLocal, onAspectRatioChange]);
 
   useEffect(() => {
     const handleFullscreenChange = () => {

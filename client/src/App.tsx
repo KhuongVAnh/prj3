@@ -13,6 +13,7 @@ interface JoinConfig {
   userName: string;
   initialAudio: boolean;
   initialVideo: boolean;
+  initialVideoDeviceId?: string;
 }
 
 function getRoomFromUrl(): string {
@@ -43,7 +44,8 @@ export function App() {
     roomId: string,
     userName: string,
     initialAudio: boolean,
-    initialVideo: boolean
+    initialVideo: boolean,
+    initialVideoDeviceId?: string
   ) => {
     const url = new URL(window.location.href);
     url.searchParams.set('room', roomId);
@@ -55,7 +57,8 @@ export function App() {
       roomId,
       userName,
       initialAudio,
-      initialVideo
+      initialVideo,
+      initialVideoDeviceId
     });
   };
 
@@ -75,6 +78,7 @@ export function App() {
           userName={currentConfig.userName}
           initialAudio={currentConfig.initialAudio}
           initialVideo={currentConfig.initialVideo}
+          initialVideoDeviceId={currentConfig.initialVideoDeviceId}
           onLeaveRoom={handleLeaveRoom}
         />
       ) : (

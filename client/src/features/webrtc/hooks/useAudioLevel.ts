@@ -51,6 +51,9 @@ export function useAudioLevel(
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;

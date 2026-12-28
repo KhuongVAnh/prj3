@@ -17,7 +17,9 @@ import {
   Check,
   Users,
   AlertTriangle,
-  LayoutGrid
+  LayoutGrid,
+  Volume2,
+  X
 } from 'lucide-react';
 
 interface RoomProps {
@@ -25,6 +27,7 @@ interface RoomProps {
   userName: string;
   initialAudio: boolean;
   initialVideo: boolean;
+  initialVideoDeviceId?: string;
   onLeaveRoom: () => void;
 }
 
@@ -33,6 +36,7 @@ export const Room: React.FC<RoomProps> = ({
   userName,
   initialAudio,
   initialVideo,
+  initialVideoDeviceId,
   onLeaveRoom
 }) => {
   const {
@@ -42,6 +46,8 @@ export const Room: React.FC<RoomProps> = ({
     peerInfo,
     localAudioStream,
     remoteAudioStream,
+    isAudioPlaybackBlocked,
+    resumeRemoteAudio,
     isMuted,
     toggleMute,
     initAudio,
@@ -84,6 +90,8 @@ export const Room: React.FC<RoomProps> = ({
   const [callDuration, setCallDuration] = useState(0);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [isIceStalled, setIsIceStalled] = useState(false);
+  const [cameraNotice, setCameraNotice] = useState<string | null>(null);
+  const isTogglingPrimaryCamRef = useRef(false);
 
   const prevMessagesLength = useRef(chatMessages.length);
   useEffect(() => {
@@ -137,24 +145,44 @@ export const Room: React.FC<RoomProps> = ({
   }, [peerInfo, iceConnectionState, connectionState]);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const describeCameraError = (err: any): string => {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        return 'Camera permission was denied. Allow camera access in your browser settings.';
+      }
+      if (err?.name === 'NotReadableError') {
+        return 'Camera is currently in use by another application or tab.';
+      }
+      return 'Unable to activate camera hardware.';
+    };
+
     const setupInitialMedia = async () => {
-      const devices = await refreshDevices();
+      await refreshDevices();
+      if (cancelled) return;
 
       if (initialAudio) {
         await initAudio();
+        if (cancelled) return;
       }
 
       if (initialVideo) {
         try {
-          const firstDeviceId = devices && devices.length > 0 ? devices[0].deviceId : undefined;
-          await addPhysicalCamera(firstDeviceId);
+          // Prefer the exact webcam previewed in Lobby; otherwise let the browser pick the OS default camera
+          // rather than forcing devices[0] (which may be an inactive Virtual or IR camera).
+          await addPhysicalCamera(initialVideoDeviceId || undefined);
+          if (!cancelled) setCameraNotice(null);
         } catch (err) {
           console.warn('[MultiView Room] Failed to open initial webcam:', err);
+          if (!cancelled) setCameraNotice(describeCameraError(err));
         }
       }
     };
 
-    setupInitialMedia();
+    void setupInitialMedia();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -210,17 +238,30 @@ export const Room: React.FC<RoomProps> = ({
   );
 
   const handleTogglePrimaryCamera = useCallback(async () => {
+    if (isTogglingPrimaryCamRef.current) return;
     const primaryPhysical = localCameras.find(c => c.type === 'physical');
     if (primaryPhysical) {
+      setCameraNotice(null);
       handleRemoveLocalCamera(primaryPhysical.id);
     } else {
+      isTogglingPrimaryCamRef.current = true;
       try {
-        await addPhysicalCamera();
-      } catch (e) {
-        console.warn('[MultiView Room] Failed to re-enable primary camera:', e);
+        await addPhysicalCamera(initialVideoDeviceId || undefined);
+        setCameraNotice(null);
+      } catch (err: any) {
+        console.warn('[MultiView Room] Failed to re-enable primary camera:', err);
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          setCameraNotice('Camera permission was denied. Allow camera access in your browser settings.');
+        } else if (err?.name === 'NotReadableError') {
+          setCameraNotice('Camera is currently in use by another application or tab.');
+        } else {
+          setCameraNotice('Unable to activate camera hardware.');
+        }
+      } finally {
+        isTogglingPrimaryCamRef.current = false;
       }
     }
-  }, [addPhysicalCamera, handleRemoveLocalCamera, localCameras]);
+  }, [addPhysicalCamera, handleRemoveLocalCamera, initialVideoDeviceId, localCameras]);
 
   const isMultiCamLockedByOther = Boolean(
     multiCamState.ownerId && socket?.id && multiCamState.ownerId !== socket.id
@@ -262,7 +303,7 @@ export const Room: React.FC<RoomProps> = ({
   // Room keyboard shortcuts (M: Mic, V: Camera, W: Whiteboard, C: Chat)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
         target?.tagName === 'INPUT' ||
@@ -451,6 +492,43 @@ export const Room: React.FC<RoomProps> = ({
               ? 'Peer media connection interrupted. Retrying automatically'
               : 'Direct peer media could not connect across networks because no TURN relay server is configured'}
           </span>
+        </div>
+      )}
+
+      {/* Blocked Remote Audio Autoplay Banner */}
+      {isPeerConnected && isAudioPlaybackBlocked && (
+        <div
+          role="status"
+          className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-800 text-xs flex items-center justify-center gap-2.5 shrink-0 z-10"
+        >
+          <Volume2 className="w-4 h-4 text-amber-600 shrink-0" strokeWidth={1.75} />
+          <span>Browser paused incoming peer audio.</span>
+          <button
+            type="button"
+            onClick={resumeRemoteAudio}
+            className="px-2.5 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium transition-colors"
+          >
+            Enable audio
+          </button>
+        </div>
+      )}
+
+      {/* Camera Hardware / Permission Notice Banner */}
+      {cameraNotice && (
+        <div
+          role="alert"
+          className="px-4 py-2 bg-red-50 border-b border-red-200 text-red-700 text-xs flex items-center justify-center gap-2 shrink-0 z-10"
+        >
+          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" strokeWidth={1.75} />
+          <span>{cameraNotice}</span>
+          <button
+            type="button"
+            onClick={() => setCameraNotice(null)}
+            aria-label="Dismiss camera warning"
+            className="p-0.5 rounded hover:bg-red-100 text-red-600 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </button>
         </div>
       )}
 

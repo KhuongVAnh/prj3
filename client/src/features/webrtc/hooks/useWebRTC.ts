@@ -37,6 +37,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
   const [peerInfo, setPeerInfo] = useState<PeerInfo | null>(null);
 
   const [remoteAudioStream, setRemoteAudioStream] = useState<MediaStream | null>(null);
+  const [isAudioPlaybackBlocked, setIsAudioPlaybackBlocked] = useState<boolean>(false);
   const [remoteCameras, setRemoteCameras] = useState<RemoteCameraStream[]>([]);
   const [hasTurnServer, setHasTurnServer] = useState<boolean>(false);
   const [iceConnectionState, setIceConnectionState] = useState<RTCIceConnectionState>('new');
@@ -147,7 +148,24 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     }
   }, []);
 
+  const resumeRemoteAudio = useCallback(() => {
+    const elem = remoteAudioElemRef.current;
+    if (!elem || !elem.srcObject) {
+      setIsAudioPlaybackBlocked(false);
+      return;
+    }
+    elem
+      .play()
+      .then(() => {
+        setIsAudioPlaybackBlocked(false);
+      })
+      .catch(err => {
+        console.warn('[MultiView Audio] Manual audio resume failed:', err);
+      });
+  }, []);
+
   useEffect(() => {
+    let hasEmittedJoin = false;
     const socketInstance: Socket = io('/', {
       transports: ['polling', 'websocket']
     });
@@ -155,9 +173,59 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     socketRef.current = socketInstance;
     setSocket(socketInstance);
 
-    const audioElem = new Audio();
+    const audioElem = document.createElement('audio');
     audioElem.autoplay = true;
+    audioElem.setAttribute('playsinline', 'true');
+    audioElem.style.display = 'none';
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.appendChild(audioElem);
+    }
     remoteAudioElemRef.current = audioElem;
+
+    let audioUnlockAttached = false;
+    const detachAudioUnlockListeners = () => {
+      if (!audioUnlockAttached || typeof window === 'undefined') return;
+      audioUnlockAttached = false;
+      window.removeEventListener('pointerdown', handleUserGestureAudioUnlock);
+      window.removeEventListener('keydown', handleUserGestureAudioUnlock);
+    };
+
+    function handleUserGestureAudioUnlock() {
+      const elem = remoteAudioElemRef.current;
+      if (!elem || !elem.srcObject) {
+        detachAudioUnlockListeners();
+        setIsAudioPlaybackBlocked(false);
+        return;
+      }
+      elem
+        .play()
+        .then(() => {
+          detachAudioUnlockListeners();
+          setIsAudioPlaybackBlocked(false);
+        })
+        .catch(() => {});
+    }
+
+    const playRemoteAudioWithFallback = (stream: MediaStream) => {
+      const elem = remoteAudioElemRef.current;
+      if (!elem) return;
+      elem.srcObject = stream;
+      elem
+        .play()
+        .then(() => {
+          detachAudioUnlockListeners();
+          setIsAudioPlaybackBlocked(false);
+        })
+        .catch(e => {
+          console.warn('[MultiView Audio] Browser blocked remote audio autoplay; awaiting user gesture:', e);
+          setIsAudioPlaybackBlocked(true);
+          if (!audioUnlockAttached && typeof window !== 'undefined') {
+            audioUnlockAttached = true;
+            window.addEventListener('pointerdown', handleUserGestureAudioUnlock, { passive: true });
+            window.addEventListener('keydown', handleUserGestureAudioUnlock);
+          }
+        });
+    };
 
     const enqueueSignalingTask = (task: () => Promise<void>) => {
       signalingQueueRef.current = signalingQueueRef.current
@@ -193,6 +261,8 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     let triggerNegotiationCheck: (() => void) | null = null;
 
     const stopRemoteAudioElement = () => {
+      detachAudioUnlockListeners();
+      setIsAudioPlaybackBlocked(false);
       const elem = remoteAudioElemRef.current;
       if (!elem) return;
       try {
@@ -348,7 +418,10 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       setIceConnectionState(pc.iceConnectionState);
       setConnectionState(pc.connectionState);
 
-      if (!isPoliteRef.current && hasTurnServerRef.current && stage !== 'relay-all') {
+      // Run stall watchdog on both peers (staggered by 1.5s on Polite peer; server deduplicates via fromEpoch)
+      // so TURN escalation still triggers promptly even when the Impolite host tab is background-throttled.
+      if (hasTurnServerRef.current && stage !== 'relay-all') {
+        const initialWatchDelayMs = isPoliteRef.current ? 11500 : 10000;
         const scheduleStallWatch = (delayMs: number) => {
           clearStallTimer();
           stallFallbackTimerRef.current = setTimeout(() => {
@@ -362,7 +435,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
               return;
             }
             if (
-              delayMs <= 10000 &&
+              delayMs <= initialWatchDelayMs &&
               (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') &&
               pc.connectionState === 'connecting'
             ) {
@@ -375,7 +448,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
             );
           }, delayMs);
         };
-        scheduleStallWatch(10000);
+        scheduleStallWatch(initialWatchDelayMs);
       }
 
       pc.onicecandidate = event => {
@@ -472,12 +545,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         if (event.track.kind === 'audio') {
           const audioStream = event.streams[0] || new MediaStream([event.track]);
           setRemoteAudioStream(audioStream);
-          if (remoteAudioElemRef.current) {
-            remoteAudioElemRef.current.srcObject = audioStream;
-            remoteAudioElemRef.current.play().catch(e =>
-              console.warn('[MultiView Audio] Browser blocked remote audio autoplay:', e)
-            );
-          }
+          playRemoteAudioWithFallback(audioStream);
           return;
         }
 
@@ -499,7 +567,15 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
             isMuted: peerInfoRef.current?.isMuted || false
           };
 
-          setRemoteCameras(prev => [...prev.filter(c => c.id !== trackId), newRemoteCam]);
+          setRemoteCameras(prev => [
+            ...prev.filter(
+              c =>
+                c.id !== trackId &&
+                c.stream.id !== remoteStream.id &&
+                (!meta?.cameraId || c.cameraId !== meta.cameraId)
+            ),
+            newRemoteCam
+          ]);
 
           event.track.onended = () => {
             if (sessionId !== pcSessionIdRef.current) return;
@@ -579,6 +655,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       const transport = socketInstance.io?.engine?.transport?.name || 'unknown';
       logEvent('INFO', `Socket connected id=${socketInstance.id} (${transport}) -> join ${roomId}`);
       setIsConnected(true);
+      hasEmittedJoin = true;
       socketInstance.emit('join-room', {
         roomId,
         userName,
@@ -722,15 +799,15 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         const sessionId = pcSessionIdRef.current;
         const currentEpoch = activeEpochRef.current;
 
-        if (camerasMeta) {
-          updateRemoteCameraMeta(camerasMeta);
-        }
-
         const offerCollision = pc.signalingState !== 'stable';
         ignoreOfferRef.current = !isPoliteRef.current && offerCollision;
         if (ignoreOfferRef.current) {
           logEvent('WARN', `Glare collision: Impolite peer ignored offer from ${senderId}`);
           return;
+        }
+
+        if (camerasMeta) {
+          updateRemoteCameraMeta(camerasMeta);
         }
 
         logEvent(
@@ -804,12 +881,13 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       if (!candidate) return;
       enqueueSignalingTask(async () => {
         if (typeof epoch === 'number' && epoch !== activeEpochRef.current) return;
-        if (ignoreOfferRef.current) return;
 
         const currentEpoch = activeEpochRef.current;
         const pc = pcRef.current;
         if (!pc || pc.signalingState === 'closed' || !pc.remoteDescription) {
-          iceCandidateQueueRef.current.push({ epoch: currentEpoch, candidate });
+          if (!ignoreOfferRef.current) {
+            iceCandidateQueueRef.current.push({ epoch: currentEpoch, candidate });
+          }
           return;
         }
         try {
@@ -949,7 +1027,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
     let tornDown = false;
 
-    const teardownSession = () => {
+    const teardownSession = (isPageExit: boolean) => {
       if (tornDown) return;
       tornDown = true;
 
@@ -962,13 +1040,20 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
       const activeSocketId = socketInstance.id;
       try {
-        if (socketInstance.connected) socketInstance.emit('leave-room');
+        if (hasEmittedJoin && socketInstance.connected) {
+          socketInstance.emit('leave-room');
+        }
       } catch (_) {}
-      sendLeaveRoomBeacon({
-        socketId: activeSocketId,
-        roomId,
-        clientId: clientIdRef.current
-      });
+
+      // Only fire out-of-band HTTP beacon on actual tab/page exit (not SPA unmount or StrictMode remount,
+      // where an async beacon without socketId could race and kick the newly mounted socket).
+      if (isPageExit && hasEmittedJoin) {
+        sendLeaveRoomBeacon({
+          socketId: activeSocketId,
+          roomId,
+          clientId: clientIdRef.current
+        });
+      }
 
       try {
         socketInstance.removeAllListeners();
@@ -986,17 +1071,20 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
       stopAllLocalMedia();
       stopRemoteAudioElement();
+      try {
+        audioElem.remove();
+      } catch (_) {}
       remoteAudioElemRef.current = null;
     };
 
-    const handlePageExit = () => teardownSession();
+    const handlePageExit = () => teardownSession(true);
     window.addEventListener('pagehide', handlePageExit);
     window.addEventListener('beforeunload', handlePageExit);
 
     return () => {
       window.removeEventListener('pagehide', handlePageExit);
       window.removeEventListener('beforeunload', handlePageExit);
-      teardownSession();
+      teardownSession(false);
     };
   }, [
     roomId,
@@ -1029,6 +1117,8 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     peerInfo,
     localAudioStream: media.localAudioStream,
     remoteAudioStream,
+    isAudioPlaybackBlocked,
+    resumeRemoteAudio,
     isMuted: media.isMuted,
     toggleMute: media.toggleMute,
     initAudio: media.initAudio,

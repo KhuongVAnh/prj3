@@ -95,64 +95,46 @@ export function reconcileRemoteCameras(
 ): RemoteCameraStream[] {
   if (cameras.length === 0) return [];
 
-  const activeStreamIds = new Set(cameras.map(c => c.streamId).filter(Boolean));
-  const activeTrackIds = new Set(cameras.map(c => c.trackId).filter(Boolean));
-  const activeCameraIds = new Set(cameras.map(c => c.cameraId).filter(Boolean));
-
-  const liveTracks = prev.filter(rc => {
-    const track = rc.stream.getVideoTracks()[0];
-    return !track || track.readyState !== 'ended';
-  });
-
-  const kept =
-    liveTracks.length > cameras.length
-      ? (() => {
-          const matched = liveTracks.filter(
-            rc =>
-              activeTrackIds.has(rc.id) ||
-              activeStreamIds.has(rc.stream.id) ||
-              activeCameraIds.has(rc.cameraId)
-          );
-          return matched.length > 0 ? matched.slice(0, cameras.length) : liveTracks.slice(0, cameras.length);
-        })()
-      : liveTracks;
-
   const usedMetaIndices = new Set<number>();
-  const matchedMetaByIndex: Array<CameraMeta | undefined> = kept.map(rc => {
-    const idx = cameras.findIndex(
+  const reconciled: RemoteCameraStream[] = [];
+
+  for (const rc of prev) {
+    const track = rc.stream.getVideoTracks()[0];
+    if (track && track.readyState === 'ended') continue;
+
+    // Match deterministically by streamId or trackId first; only fall back to cameraId when
+    // metadata has no streamId (or streamId matches), preventing stopped streams from hijacking
+    // a newly opened camera's metadata before its ontrack event arrives.
+    let matchedIdx = cameras.findIndex(
       (m, i) =>
         !usedMetaIndices.has(i) &&
-        ((m.trackId && m.trackId === rc.id) ||
-          (m.streamId && m.streamId === rc.stream.id) ||
-          (m.cameraId && m.cameraId === rc.cameraId))
+        ((Boolean(m.streamId) && m.streamId === rc.stream.id) ||
+          (Boolean(m.trackId) && m.trackId === rc.id))
     );
-    if (idx !== -1) {
-      usedMetaIndices.add(idx);
-      return cameras[idx];
-    }
-    return undefined;
-  });
 
-  return kept.map((rc, i) => {
-    let matched = matchedMetaByIndex[i];
-    if (!matched) {
-      const fallbackIdx = cameras.findIndex((_, idx) => !usedMetaIndices.has(idx));
-      if (fallbackIdx !== -1) {
-        usedMetaIndices.add(fallbackIdx);
-        matched = cameras[fallbackIdx];
-      }
+    if (matchedIdx === -1) {
+      matchedIdx = cameras.findIndex(
+        (m, i) =>
+          !usedMetaIndices.has(i) &&
+          Boolean(m.cameraId) &&
+          m.cameraId === rc.cameraId &&
+          (!m.streamId || m.streamId === rc.stream.id)
+      );
     }
 
-    if (matched) {
-      return {
-        ...rc,
-        cameraId: matched.cameraId,
-        label: matched.label,
-        type: matched.type
-      };
-    }
-    return rc;
-  });
+    if (matchedIdx === -1) continue;
+
+    usedMetaIndices.add(matchedIdx);
+    const meta = cameras[matchedIdx];
+    reconciled.push({
+      ...rc,
+      cameraId: meta.cameraId || rc.cameraId,
+      label: meta.label || rc.label,
+      type: meta.type || rc.type
+    });
+  }
+
+  return reconciled;
 }
 
 export async function collectWebRTCStats(pc: RTCPeerConnection): Promise<WebRTCStats> {
