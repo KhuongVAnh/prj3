@@ -1,114 +1,163 @@
-# OmniCam — Multi-Camera 1-on-1 WebRTC Video Call Platform
+# MultiView
 
-> **Nền tảng gọi video 1-1 hỗ trợ bật nhiều camera cùng lúc trong thời gian thực qua WebRTC.**
-> **Kiến trúc Backend: NestJS WebSocket Gateway kết hợp kỹ thuật phục vụ Single Artifact.**
+Ứng dụng gọi video 1-1 qua WebRTC (P2P) hỗ trợ phát nhiều camera vật lý đồng thời, chia sẻ màn hình, chat trong phòng và bảng trắng cộng tác thời gian thực.
 
-OmniCam cho phép 2 người kết nối video call trực tiếp (P2P), đồng thời mỗi người có thể bật cùng lúc nhiều góc camera (Facecam, Desk/Overhead Cam, Screen Share, hoặc Virtual Simulated Feeds) mà không làm gián đoạn cuộc gọi.
+Frontend (React + Vite) được đóng gói cùng backend (NestJS + Socket.IO) thành một tiến trình duy nhất phục vụ trên cùng một cổng.
 
----
+## Tính năng chính
 
-## 🚀 Tính năng nổi bật
+- **Gọi video 1-1 P2P**: giới hạn tối đa 2 người/phòng, tham gia bằng mã phòng hoặc đường dẫn `/?room=<room-id>`. Hỗ trợ phòng chờ (Lobby) để kiểm tra camera và micro trước khi vào phòng.
+- **Đa camera & chia sẻ màn hình**: bật đồng thời nhiều webcam vật lý và chia sẻ màn hình như các luồng video độc lập mà không gián đoạn cuộc gọi (WebRTC Unified Plan + W3C Perfect Negotiation).
+- **Ổn định phần cứng & băng thông**:
+  - Hạ bậc độ phân giải tự động (`720p -> 480p -> 360p -> mặc định driver`) khi nhiều webcam dùng chung bus USB 2.0.
+  - Điều chỉnh chất lượng mã hóa theo trạng thái ghim của đối phương: luồng đang ghim (`1080p @ 30fps`), lưới chính (`720p @ 24fps`), khung thu nhỏ (`240p @ 15fps`).
+  - Giới hạn chế độ đa camera cho 1 người tại một thời điểm để kiểm soát băng thông; người còn lại có thể đổi webcam bằng 1 lượt bấm.
+- **Bảng trắng cộng tác**: vẽ tự do, tẩy, hình khối (đường thẳng, chữ nhật, hình vuông, hình tròn, elip, mũi tên), văn bản, ghi chú (sticky note), chèn ảnh (PNG/JPEG/WebP), bật/tắt lưới ô ly, undo/redo theo từng người, xuất ảnh PNG.
+- **Chat & tiện ích phòng gọi**: nhắn tin thời gian thực trong phòng, phát hiện người đang nói (Web Audio API), phím tắt (`M`: mic, `V`: camera, `W`: bảng trắng, `C`: chat), tự động báo rời phòng tức thì qua HTTP Beacon khi đóng tab.
+- **Vượt NAT/tường lửa**: hỗ trợ cấu hình máy chủ TURN/TURNS (Coturn) sinh token tạm thời theo HMAC-SHA1 và tự động chuyển sang chế độ relay khi kết nối trực tiếp gặp sự cố.
 
-1. **Gọi Video 1-on-1 Trực tiếp (P2P WebRTC):**
-   - Kết nối trực tiếp giữa 2 người qua Google STUN & NestJS Signaling Server (Socket.io Gateway).
-   - Tự động giới hạn phòng 1-1 (tối đa 2 người tham gia), bảo mật riêng tư.
-   - Chia sẻ phòng dễ dàng bằng mã phòng hoặc đường link mời (`/?room=meet-xxx-xxx`).
+## Công nghệ sử dụng
 
-2. **Đa Camera Đồng thời (Simultaneous Multi-Camera):**
-   - Tự động quét và liệt kê tất cả camera vật lý gắn vào máy tính (`navigator.mediaDevices.enumerateDevices()`).
-   - Bật/tắt thêm camera bất kỳ lúc nào trong cuộc gọi qua **Dynamic WebRTC Renegotiation** (Unified Plan) mà không bị rớt mạng hay load lại trang.
-   - Cơ chế **Fallback Đa Tầng** (720p $\rightarrow$ 480p $\rightarrow$ 360p $\rightarrow$ Native) chống nghẽn băng thông bus USB 2.0 khi chạy 2 webcam cùng lúc.
-   - Hub quản lý đa camera (`Multi-Camera Hub`) trực quan, hiển thị trạng thái ON AIR của từng góc quay.
+- **Client**: React 18, TypeScript, Vite, Tailwind CSS, Socket.IO Client
+- **Server**: NestJS 10, Socket.IO (`@nestjs/platform-socket.io`), `@nestjs/serve-static`
+- **Triển khai**: Docker multi-stage build, Caddy (HTTPS tự động), Coturn (STUN/TURN/TURNS)
 
-3. **Virtual Simulated Camera Studio (Thử nghiệm đa camera ngay lập tức):**
-   - Không cần mua nhiều webcam vật lý để test! OmniCam tích hợp sẵn 3 luồng camera ảo chuẩn studio thời gian thực:
-     - 🕒 **Studio SMPTE Pattern:** Đồng hồ kỹ thuật số mili-giây, dải màu SMPTE chuẩn truyền hình và sóng âm thanh dao động.
-     - 📐 **Desk / Blueprint Simulator:** Mô phỏng camera tài liệu bàn làm việc với lưới CAD, la bàn đo góc quay và tọa độ HUD.
-     - 📡 **Radar Scanner Cam:** Quét radar 360° với tọa độ mục tiêu chuyển động.
-   - Chia sẻ màn hình (Screen Share) hoạt động như một góc camera riêng biệt.
+## Yêu cầu môi trường
 
-4. **Đóng gói Độc lập Single Artifact (Monolith Deployment):**
-   - Khi chạy `npm run build`, client Vite xuất trực tiếp gói bundle vào `server/frontend`.
-   - Máy chủ NestJS sử dụng `@nestjs/serve-static` phục vụ toàn bộ Web Application tĩnh lẫn WebSocket Signaling Gateway trên **duy nhất 1 cổng (Port 3001)**.
-   - Khi deploy lên Server/VPS/Docker: **Chỉ cần copy duy nhất thư mục `server/`** và chạy 1 tiến trình duy nhất.
+- Node.js >= 20 và npm
+- Docker & Docker Compose (chỉ cần khi triển khai production kèm Caddy và Coturn)
 
-5. **Giao diện Tinh tế (Dark Obsidian Glass & Adaptive Layout):**
-   - **Chế độ Lưới Tự Thích Ứng (Adaptive Grid):** Tự động chia 1, 2, 4, 6 ô video cân đối hoàn hảo.
-   - **Chế độ Tiêu Điểm (Spotlight / Pin Mode):** Bấm ghim (Pin) bất kỳ camera nào để phóng to trung tâm.
-   - **Chỉ Báo Giọng Nói (Speaking Indicator):** Tự động phát hiện âm lượng micro (Web Audio API) và phát sáng viền xanh lục quanh người đang nói.
-   - **Bảng đo kiểm thông số mạng WebRTC:** RTT latency, FPS, phân giải, packet loss.
+## Cài đặt và chạy local
 
----
+### 1. Cài đặt dependencies
 
-## 🛠️ Cài đặt & Hướng dẫn Chạy
-
-### 1. Cài đặt các gói phụ thuộc
-Ở thư mục gốc dự án:
 ```bash
 npm run install:all
 ```
 
-### 2. Khởi chạy môi trường phát triển (Dev)
-Chạy đồng thời cả NestJS Server (cổng `3001`) và Frontend Vite HMR (cổng `5173`):
+### 2. Chạy môi trường phát triển
+
 ```bash
 npm run dev
 ```
 
-Sau khi chạy lệnh:
-- **Web App (Vite Dev HMR):** [http://localhost:5173](http://localhost:5173)
-- **NestJS Server & Gateway:** Đang lắng nghe tại [http://localhost:3001](http://localhost:3001)
+Lệnh này khởi chạy song song:
+- Frontend (Vite HMR): `http://localhost:5173` (tự proxy `/socket.io`, `/api`, `/health` sang backend)
+- Backend (NestJS + Socket.IO): `http://localhost:3001`
 
-### 3. Đóng gói & Triển khai Sản phẩm (Production Single Artifact)
-Chỉ cần 1 lệnh build toàn bộ:
+### 3. Build và chạy bản production (Single Artifact)
+
 ```bash
 npm run build
-```
-Lệnh này sẽ:
-1. Build frontend React bằng Vite $\rightarrow$ xuất trực tiếp vào `server/frontend/`.
-2. Biên dịch NestJS TypeScript $\rightarrow$ xuất vào `server/dist/`.
-
-Để chạy ứng dụng ở chế độ Single Artifact (chỉ 1 cổng duy nhất):
-```bash
 npm run start:prod
 ```
-Truy cập: **[http://localhost:3001](http://localhost:3001)** — Cả giao diện Web và kết nối WebRTC Signaling đều chạy mượt mà trên cổng `3001`!
 
-### 4. Chạy kiểm thử tự động (Automated Tests)
-Hệ thống đã tích hợp bộ test kiểm thử tự động trên nền tảng NestJS Gateway:
+Quá trình build sẽ xuất frontend vào `server/frontend/` và biên dịch backend vào `server/dist/`. Sau khi chạy `start:prod`, toàn bộ giao diện web, REST API và WebSocket đều phục vụ tại `http://localhost:3001`.
+
+### 4. Chạy kiểm thử
+
 ```bash
 npm test
 ```
-Toàn bộ 8 kịch bản (kết nối, phân quyền polite/impolite, giới hạn phòng 1-1, đa camera metadata, offer/answer, ICE candidates, chat, ngắt kết nối) đều được kiểm chứng tự động.
 
----
+Bộ kiểm thử tự động (`server/src/test-signaling.ts`) gồm 13 kịch bản: vào phòng và phân vai Polite/Impolite, chặn phòng đầy 1-1, đồng bộ đa camera, trao đổi SDP Offer/Answer và ICE, chat, ngắt kết nối, đồng bộ trạng thái ghim cho người vào sau, API `/api/ice-servers` (STUN/custom/Coturn HMAC), cơ chế khóa và cộng tác bảng trắng, đồng bộ epoch khi reconnect-relay, thu hồi slot theo `clientId`, và HTTP Beacon `/api/leave-room`.
 
-## 📂 Cấu trúc thư mục
+## Biến môi trường
 
+### Backend (`server/`)
+
+Nếu không cấu hình biến TURN, server mặc định trả về Google STUN công cộng (phù hợp khi phát triển trên mạng nội bộ).
+
+| Biến | Mặc định | Mô tả |
+| --- | --- | --- |
+| `PORT` | `3001` | Cổng HTTP và WebSocket của NestJS |
+| `TURN_HOST` (hoặc `DOMAIN`) | — | Tên miền máy chủ Coturn (dùng cùng `TURN_STATIC_AUTH_SECRET`) |
+| `TURN_STATIC_AUTH_SECRET` (hoặc `COTURN_SECRET`) | — | Chuỗi bí mật dùng chung để sinh credential TURN tạm thời (HMAC-SHA1) |
+| `TURN_CREDENTIAL_TTL` | `43200` | Thời hạn credential TURN tính bằng giây |
+| `TURN_URLS` (hoặc `TURN_URL`) | — | Danh sách URL TURN phân tách bằng dấu phẩy (khi dùng TURN ngoài hoặc tài khoản tĩnh) |
+| `TURN_USERNAME` | — | Tài khoản TURN tĩnh (tùy chọn, đi kèm `TURN_URLS`) |
+| `TURN_CREDENTIAL` | — | Mật khẩu TURN tĩnh (tùy chọn, đi kèm `TURN_URLS`) |
+
+### Docker Compose (`.env`)
+
+Tham khảo mẫu tại [.env.docker.example](.env.docker.example):
+
+| Biến | Bắt buộc | Mô tả |
+| --- | --- | --- |
+| `DOMAIN` | Có | Tên miền đã trỏ bản ghi A về IP VPS (không gồm `https://`) |
+| `PUBLIC_IP` | Có | IP public của VPS |
+| `PRIVATE_IP` | Không | IP nội bộ của VPS nếu máy chủ nằm sau NAT (AWS EC2, GCP, Oracle Cloud...) |
+| `TURN_SECRET` | Có | Chuỗi bí mật dùng chung giữa NestJS và Coturn (`openssl rand -hex 32`) |
+| `TURN_CREDENTIAL_TTL` | Không | Thời hạn token TURN, mặc định `43200` giây |
+| `TURN_MIN_PORT` / `TURN_MAX_PORT` | Không | Dải cổng UDP relay của Coturn, mặc định `49152`–`50500` |
+
+## Triển khai với Docker (VPS)
+
+Stack Docker gồm 3 service trong `docker-compose.yml`:
+- `app`: container Node.js chạy bản build NestJS + React ở cổng nội bộ `3001`.
+- `caddy`: reverse proxy, tự động cấp chứng chỉ Let's Encrypt và phục vụ sơ đồ kiến trúc tại `/architecture`.
+- `coturn`: máy chủ STUN/TURN/TURNS (`network_mode: host`), tự đọc chứng chỉ SSL từ volume của Caddy để bật TURNS trên cổng `5349`.
+
+Các bước triển khai trên VPS:
+
+1. Mở các cổng firewall cần thiết:
+   - `80/tcp`, `443/tcp`, `443/udp` (HTTP/HTTPS)
+   - `3478/tcp`, `3478/udp` (STUN/TURN)
+   - `5349/tcp` (TURNS qua TLS)
+   - `49152-50500/udp` (dải cổng media relay của Coturn)
+2. Tạo file `.env` từ mẫu và điền thông số:
+   ```bash
+   cp .env.docker.example .env
+   ```
+3. Build và khởi chạy:
+   ```bash
+   docker compose up -d --build
+   ```
+4. Nếu lần chạy đầu `coturn` khởi động trước khi Caddy kịp lấy chứng chỉ SSL, khởi động lại `coturn` sau vài chục giây để kích hoạt TURNS:
+   ```bash
+   docker compose restart coturn
+   ```
+
+## Endpoints
+
+| Endpoint | Giao thức | Mô tả |
+| --- | --- | --- |
+| `/` | HTTP | Giao diện web (SPA phục vụ từ `server/frontend/`) |
+| `/health` | GET | Trạng thái server, thời gian chạy và số phòng đang mở |
+| `/api/ice-servers` | GET | Danh sách STUN/TURN và credential cho `RTCPeerConnection` |
+| `/api/leave-room` | POST | Nhận beacon rời phòng khi người dùng đóng tab hoặc thoát trình duyệt |
+| `/socket.io/` | WebSocket | Kênh signaling WebRTC, đồng bộ camera, bảng trắng và chat |
+| `/architecture` | GET | Sơ đồ kiến trúc hệ thống (chỉ có khi chạy qua Caddy trong Docker) |
+
+## Cấu trúc thư mục
+
+```text
+.
+├── client/                     # Frontend (React + TypeScript + Vite + Tailwind)
+│   └── src/
+│       ├── constants/          # Cấu hình STUN mặc định, bậc độ phân giải, ngưỡng VAD
+│       ├── features/
+│       │   ├── lobby/          # Phòng chờ kiểm tra thiết bị và nhập mã phòng
+│       │   ├── room/           # Giao diện phòng gọi, lưới video, quản lý camera, chat
+│       │   ├── webrtc/         # Hooks quản lý RTCPeerConnection, media, audio level
+│       │   └── whiteboard/     # Bảng trắng cộng tác và công cụ vẽ
+│       └── types/              # Kiểu dữ liệu phía client
+├── server/                     # Backend (NestJS + Socket.IO + ServeStatic)
+│   └── src/
+│       ├── config/             # Cấu hình cổng, giới hạn phòng, heartbeat
+│       ├── health/             # Endpoint GET /health
+│       ├── ice/                # Endpoint GET /api/ice-servers và sinh token Coturn
+│       ├── signaling/          # WebSocket Gateway, RoomService, HTTP leave beacon
+│       ├── types/              # Kiểu dữ liệu signaling và whiteboard
+│       └── test-signaling.ts   # Bộ kiểm thử tự động (13 kịch bản)
+├── deploy/                     # Caddyfile và entrypoint khởi chạy Coturn
+├── docs/                       # Tài liệu kỹ thuật và sơ đồ kiến trúc
+├── Dockerfile                  # Multi-stage build (client -> server -> runtime)
+├── docker-compose.yml          # Triển khai app + Caddy + Coturn
+└── .env.docker.example         # Mẫu biến môi trường cho Docker Compose
 ```
-project 3/
-├── package.json              # Điều phối build client -> server, chạy dev & test
-├── server/                   # NestJS Backend & Host phục vụ Frontend
-│   ├── frontend/             # Nơi chứa sản phẩm build của client (Single Artifact)
-│   ├── dist/                 # Mã nguồn NestJS đã biên dịch
-│   ├── src/
-│   │   ├── main.ts           # Khởi động ứng dụng NestJS (Port, CORS, Static)
-│   │   ├── app.module.ts     # Root Module tích hợp ServeStaticModule
-│   │   ├── config/           # Cấu hình PORT, CORS, Heartbeat
-│   │   ├── health/           # REST API GET /health
-│   │   ├── signaling/
-│   │   │   ├── signaling.gateway.ts # @WebSocketGateway() xử lý đàm phán WebRTC
-│   │   │   ├── room.service.ts     # Quản lý trạng thái phòng 1-1, W3C Perfect Negotiation
-│   │   │   └── signaling.module.ts
-│   │   ├── types/            # Định nghĩa kiểu dữ liệu WebRTC Signaling
-│   │   └── test-signaling.ts # Test suite kiểm thử tự động NestJS Gateway
-│   ├── tsconfig.json
-│   └── package.json
-└── client/                   # React + TypeScript + Vite + Tailwind CSS
-    ├── src/
-    │   ├── components/       # Lobby, Room, VideoGrid, VideoTile, ControlBar, CameraManagerModal
-    │   ├── hooks/            # useWebRTC, useAudioLevel
-    │   ├── utils/            # virtualCamera (Canvas 30 FPS stream generator)
-    │   └── constants/        # STUN/TURN, Video Constraint Tiers
-    ├── vite.config.ts        # Cấu hình outDir sang ../server/frontend
-    └── package.json
-```
+
+## Tài liệu liên quan
+
+- [docs/technical_challenges.md](docs/technical_challenges.md): Phân tích các vấn đề kỹ thuật (băng thông USB, Glare/Perfect Negotiation, phân tách đa luồng RTP, kiểm soát tắc nghẽn).
+- [docs/system-architecture.html](docs/system-architecture.html): Sơ đồ kiến trúc tổng thể hệ thống.
