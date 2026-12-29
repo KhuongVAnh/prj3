@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CameraSource,
   RemoteCameraStream,
@@ -24,6 +25,7 @@ import {
 import { VideoTile } from './VideoTile';
 import { WhiteboardTile } from './WhiteboardTile';
 import { Video, SlidersHorizontal } from 'lucide-react';
+import { displayCameraLabel } from '../i18n/displayLabels';
 
 export interface VideoGridProps {
   localCameras: CameraSource[];
@@ -115,7 +117,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   onTogglePin,
   onRemoveLocalCamera,
   peerConnected,
-  peerName = 'Đối phương',
+  peerName,
   roomId,
   onOpenCamManager,
   onShareRoom,
@@ -133,6 +135,8 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
   onWhiteboardToggleGrid,
   registerWhiteboardLiveHandler
 }) => {
+  const { t } = useTranslation();
+  const resolvedPeerName = peerName || t('common.remotePeer');
   const containerRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [streamRatios, setStreamRatios] = useState<Record<string, number>>({});
@@ -176,7 +180,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         kind: 'video' as const,
         id: cam.id,
         stream: cam.stream,
-        label: cam.label,
+        label: displayCameraLabel(cam.label, t),
         isLocal: true,
         type: cam.type,
         isMuted: isLocalMuted,
@@ -187,7 +191,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
         kind: 'video' as const,
         id: cam.id,
         stream: cam.stream,
-        label: `${peerName}: ${cam.label}`,
+        label: `${resolvedPeerName}: ${displayCameraLabel(cam.label, t)}`,
         isLocal: false,
         type: cam.type,
         isMuted: cam.isMuted,
@@ -206,7 +210,8 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
     isLocalMuted,
     isLocalSpeaking,
     isRemoteSpeaking,
-    peerName,
+    resolvedPeerName,
+    t,
     onRemoveLocalCamera,
     whiteboardState?.isOpen
   ]);
@@ -298,9 +303,9 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
           <div className="w-14 h-14 rounded-2xl bg-surface border border-line-subtle shadow-card flex items-center justify-center mb-4 text-ink-secondary">
             <Video className="w-6 h-6" strokeWidth={1.75} />
           </div>
-          <h3 className="text-base font-semibold text-ink-primary mb-1.5">Chưa có nguồn video nào</h3>
+          <h3 className="text-base font-semibold text-ink-primary mb-1.5">{t('grid.emptyTitle')}</h3>
           <p className="text-ink-secondary text-sm max-w-sm mb-5">
-            Bật webcam hoặc chia sẻ màn hình từ thanh công cụ bên dưới để bắt đầu phát.
+            {t('grid.emptyBody')}
           </p>
           {onOpenCamManager && (
             <button
@@ -309,7 +314,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:bg-accent-hover text-white font-medium text-xs transition-colors shadow-sm"
             >
               <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
-              <span>Chọn nguồn video</span>
+              <span>{t('grid.chooseSource')}</span>
             </button>
           )}
         </div>
@@ -372,7 +377,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 <div
                   key={item.id}
                   onClick={() => onTogglePin(item.id)}
-                  title="Nhấp để đưa lên khung chính"
+                  title={t('grid.pinToMain')}
                   className="w-full aspect-video shrink-0 rounded-2xl overflow-hidden cursor-pointer transition-all hover:ring-2 hover:ring-accent"
                 >
                   {renderTile(item, { isPinned: false, isThumbnail: true, className: 'w-full h-full' })}
@@ -405,7 +410,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
                 <div
                   key={item.id}
                   onClick={() => onTogglePin(item.id)}
-                  title="Nhấp để đưa lên khung chính"
+                  title={t('grid.pinToMain')}
                   className="h-full aspect-video shrink-0 rounded-2xl overflow-hidden cursor-pointer transition-all hover:ring-2 hover:ring-accent"
                 >
                   {renderTile(item, { isPinned: false, isThumbnail: true, className: 'w-full h-full' })}
@@ -541,7 +546,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
       {!peerConnected && count > 0 && (
         <div className="absolute top-3.5 sm:top-4 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-xl bg-surface border border-line-subtle shadow-dock text-xs text-ink-secondary pointer-events-auto">
           <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-          <span>Đang chờ đối phương vào phòng</span>
+          <span>{t('grid.waitingPeerJoin')}</span>
           {roomId && (
             <span className="font-mono font-medium text-ink-primary hidden sm:inline">
               {roomId}
@@ -553,7 +558,7 @@ export const VideoGrid: React.FC<VideoGridProps> = ({
               onClick={onShareRoom}
               className="text-accent hover:text-accent-hover font-medium transition-colors pl-2 border-l border-line-subtle"
             >
-              Sao chép link mời
+              {t('grid.copyInvite')}
             </button>
           )}
         </div>

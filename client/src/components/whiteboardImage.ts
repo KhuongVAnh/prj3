@@ -3,6 +3,8 @@
  * File gốc tối đa 8 MB. Bản lưu là data URL PNG/JPEG/WEBP, gửi một lần khi tạo.
  */
 
+import i18n from '../i18n';
+
 export const MAX_IMAGE_DATA_URL_LENGTH = 240_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
@@ -16,7 +18,7 @@ function loadImage(file: File): Promise<HTMLImageElement> {
     };
     image.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Không đọc được file ảnh.'));
+      reject(new Error(i18n.t('whiteboard.imageReadFailed')));
     };
     image.src = url;
   });
@@ -51,13 +53,13 @@ export async function prepareWhiteboardImage(
   const mimeOk =
     file.type === '' || file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp';
   if (!extensionOk || !mimeOk) {
-    throw new Error('Chỉ hỗ trợ PNG, JPG, JPEG và WEBP.');
+    throw new Error(i18n.t('whiteboard.imageType'));
   }
-  if (file.size <= 0) throw new Error('File ảnh trống.');
-  if (file.size > MAX_FILE_BYTES) throw new Error('Ảnh vượt quá 8 MB.');
+  if (file.size <= 0) throw new Error(i18n.t('whiteboard.imageEmpty'));
+  if (file.size > MAX_FILE_BYTES) throw new Error(i18n.t('whiteboard.imageTooLarge'));
 
   const source = await loadImage(file);
-  if (source.width < 1 || source.height < 1) throw new Error('Không đọc được kích thước ảnh.');
+  if (source.width < 1 || source.height < 1) throw new Error(i18n.t('whiteboard.imageSizeUnknown'));
 
   let maxEdge = 960;
   let quality = 0.72;
@@ -73,7 +75,7 @@ export async function prepareWhiteboardImage(
     canvas.width = outW;
     canvas.height = outH;
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Trình duyệt không xử lý được ảnh.');
+    if (!ctx) throw new Error(i18n.t('whiteboard.imageProcessFailed'));
     ctx.drawImage(source, 0, 0, outW, outH);
 
     const opaque = file.type === 'image/jpeg' || !sampleHasAlpha(ctx, outW, outH);
@@ -95,7 +97,7 @@ export async function prepareWhiteboardImage(
   }
 
   if (!dataUrl) {
-    throw new Error('Ảnh vẫn quá lớn sau khi nén. Hãy chọn ảnh nhỏ hơn.');
+    throw new Error(i18n.t('whiteboard.imageStillTooLarge'));
   }
 
   return { imageData: dataUrl, ...fitBox(outW, outH) };

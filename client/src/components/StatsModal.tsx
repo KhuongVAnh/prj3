@@ -11,6 +11,7 @@
  */
 
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, Activity, Copy, Check } from 'lucide-react';
 import { WebRTCStats } from '../types';
 
@@ -39,6 +40,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   connectionState = 'new',
   debugLogs = []
 }) => {
+  const { t } = useTranslation();
   const [copiedLogs, setCopiedLogs] = useState(false);
 
   if (!isOpen) return null;
@@ -53,7 +55,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   };
 
   const formatCandidateType = (type?: string, protocol?: string) => {
-    if (!type) return peerConnected ? 'Đang thiết lập...' : 'Chờ kết nối';
+    if (!type) return peerConnected ? t('stats.settingUp') : t('stats.waitingConnection');
     const protoSuffix = protocol ? ` (${protocol.toUpperCase()})` : '';
     switch (type) {
       case 'host':
@@ -77,14 +79,14 @@ export const StatsModal: React.FC<StatsModalProps> = ({
           <div className="flex items-center gap-2.5">
             <Activity className="w-4 h-4 text-accent" strokeWidth={1.75} />
             <div>
-              <h3 className="text-sm font-semibold text-ink-primary">Thông số kết nối WebRTC</h3>
-              <p className="text-xs text-ink-secondary">Giám sát đường truyền P2P theo thời gian thực</p>
+              <h3 className="text-sm font-semibold text-ink-primary">{t('stats.title')}</h3>
+              <p className="text-xs text-ink-secondary">{t('stats.subtitle')}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            title="Đóng"
+            title={t('common.close')}
             className="p-1.5 rounded-xl text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
@@ -95,7 +97,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
         <div className="p-5 space-y-4 bg-surface-subtle overflow-y-auto flex-1">
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-surface border border-line-subtle">
-              <span className="text-xs text-ink-secondary block mb-1">Trạng thái</span>
+              <span className="text-xs text-ink-secondary block mb-1">{t('stats.status')}</span>
               <div className="flex items-center gap-2">
                 <span
                   className={`w-2 h-2 rounded-full shrink-0 ${
@@ -103,24 +105,24 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                   }`}
                 />
                 <span className="text-sm font-semibold text-ink-primary">
-                  {peerConnected ? 'Đang kết nối' : 'Đang chờ'}
+                  {peerConnected ? t('stats.connected') : t('stats.waiting')}
                 </span>
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-surface border border-line-subtle">
-              <span className="text-xs text-ink-secondary block mb-1">Độ trễ RTT</span>
+              <span className="text-xs text-ink-secondary block mb-1">{t('stats.rtt')}</span>
               <div className="text-sm font-semibold font-mono tabular-nums text-ink-primary">
                 {stats && stats.rtt > 0
                   ? `${stats.rtt} ms`
                   : connectionState === 'connected'
-                  ? 'Dưới 5 ms'
-                  : 'Đang đo...'}
+                  ? t('stats.under5ms')
+                  : t('stats.measuring')}
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-surface border border-line-subtle">
-              <span className="text-xs text-ink-secondary block mb-1">Khung hình</span>
+              <span className="text-xs text-ink-secondary block mb-1">{t('stats.frames')}</span>
               <div className="text-sm font-semibold font-mono tabular-nums text-ink-primary">
                 {stats?.fps ? `${stats.fps} FPS` : '—'}{' '}
                 <span className="text-xs font-normal text-ink-secondary">
@@ -130,7 +132,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-surface border border-line-subtle">
-              <span className="text-xs text-ink-secondary block mb-1">Gói tin mất</span>
+              <span className="text-xs text-ink-secondary block mb-1">{t('stats.packetLoss')}</span>
               <div className="text-sm font-semibold font-mono tabular-nums text-ink-primary">
                 {stats?.packetsLost !== undefined ? stats.packetsLost : '0'}
               </div>
@@ -139,21 +141,21 @@ export const StatsModal: React.FC<StatsModalProps> = ({
 
           <div className="rounded-xl bg-surface border border-line-subtle divide-y divide-line-subtle text-xs">
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Mã phòng</span>
+              <span>{t('stats.roomCode')}</span>
               <span className="font-mono text-ink-primary font-medium">{roomId}</span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Vai trò đàm phán</span>
+              <span>{t('stats.role')}</span>
               <span className="font-mono text-ink-primary">
                 {isPolite ? 'Polite Peer' : 'Impolite Peer'}
               </span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Cơ chế SDP</span>
+              <span>{t('stats.sdp')}</span>
               <span className="font-mono text-ink-primary">Unified Plan</span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Trạng thái ICE</span>
+              <span>{t('stats.iceState')}</span>
               <span
                 className={`font-mono font-medium ${
                   iceConnectionState === 'connected' || iceConnectionState === 'completed'
@@ -167,7 +169,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               </span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Kết nối DTLS/Peer</span>
+              <span>{t('stats.dtlsPeer')}</span>
               <span
                 className={`font-mono font-medium ${
                   connectionState === 'connected'
@@ -181,22 +183,22 @@ export const StatsModal: React.FC<StatsModalProps> = ({
               </span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Đường truyền</span>
+              <span>{t('stats.route')}</span>
               <span className="font-mono text-ink-primary">
                 {formatCandidateType(stats?.candidateType, stats?.candidateProtocol)}
               </span>
             </div>
             <div className="flex justify-between items-center px-3.5 py-2.5 text-ink-secondary">
-              <span>Máy chủ TURN</span>
+              <span>{t('stats.turnServer')}</span>
               <span className={`font-mono ${hasTurnServer ? 'text-emerald-700' : 'text-amber-700'}`}>
-                {hasTurnServer ? 'Đã cấu hình' : 'Chỉ dùng STUN'}
+                {hasTurnServer ? t('stats.turnConfigured') : t('stats.stunOnly')}
               </span>
             </div>
           </div>
 
           {!hasTurnServer && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
-              Chưa cấu hình TURN Server. Kết nối trong cùng mạng hoặc NAT mở vẫn hoạt động bình thường, nhưng kết nối giữa WiFi và 4G hoặc mạng có tường lửa chặt có thể bị chặn.
+              {t('stats.turnWarning')}
             </div>
           )}
 
@@ -204,7 +206,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
           <div className="rounded-xl bg-surface border border-line-subtle overflow-hidden">
             <div className="flex items-center justify-between px-3.5 py-2 border-b border-line-subtle">
               <span className="text-xs font-medium text-ink-secondary">
-                Nhật ký kết nối ({debugLogs.length})
+                {t('stats.logs', { count: debugLogs.length })}
               </span>
               <button
                 type="button"
@@ -214,19 +216,19 @@ export const StatsModal: React.FC<StatsModalProps> = ({
                 {copiedLogs ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-emerald-700">Đã chép</span>
+                    <span className="text-emerald-700">{t('common.copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5" />
-                    <span>Sao chép log</span>
+                    <span>{t('stats.copyLogs')}</span>
                   </>
                 )}
               </button>
             </div>
             <div className="max-h-36 overflow-y-auto p-3 bg-surface-subtle font-mono text-[11px] leading-relaxed text-ink-secondary space-y-1 select-text">
               {debugLogs.length === 0 ? (
-                <div className="text-ink-muted">Chưa có log kết nối.</div>
+                <div className="text-ink-muted">{t('stats.noLogs')}</div>
               ) : (
                 debugLogs.map((line, idx) => (
                   <div
@@ -254,7 +256,7 @@ export const StatsModal: React.FC<StatsModalProps> = ({
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-surface-subtle hover:bg-surface-muted border border-line-subtle text-xs font-medium text-ink-primary transition-colors"
           >
-            Đóng
+            {t('common.close')}
           </button>
         </div>
       </div>

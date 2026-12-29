@@ -41,6 +41,7 @@ import {
 import { useLocalMedia } from './useLocalMedia';
 import { useWhiteboard } from './useWhiteboard';
 import { useRoomChat } from './useRoomChat';
+import i18n from '../i18n';
 
 export function useWebRTC(roomId: string, userName: string, initialAudio: boolean = true) {
   // --- STATE KẾT NỐI SIGNALING & PHÒNG HỌP ---
@@ -274,7 +275,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       } catch (err: any) {
         addDebugLog(
           'WARN',
-          `Lỗi tải /api/ice-servers (${err?.name || 'Error'}: ${err?.message || err}), dùng STUN mặc định`
+          i18n.t('debug.iceFetchFailed', { name: err?.name || 'Error', message: err?.message || err })
         );
       }
     };
@@ -299,14 +300,14 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           : null;
 
       if (!nextMode) {
-        addDebugLog('ERR', `${reason} (đã thử hết các tầng TURN Relay, giữ phiên hiện tại)`);
+        addDebugLog('ERR', i18n.t('debug.relayExhausted', { reason }));
         return;
       }
 
       reconnectRequestedEpochRef.current = currentEpoch;
       addDebugLog(
         'WARN',
-        `${reason} -> phát signal-reconnect-relay (mode=${nextMode}, fromEpoch=${currentEpoch})`
+        i18n.t('debug.relayReconnect', { reason, mode: nextMode, epoch: currentEpoch })
       );
       socketInstance.emit('signal-reconnect-relay', {
         mode: nextMode,
@@ -327,7 +328,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         try {
           await pc.addIceCandidate(new RTCIceCandidate(item.candidate));
         } catch (e: any) {
-          addDebugLog('WARN', `Lỗi thêm ICE candidate từ hàng đợi: ${e?.message || e}`);
+          addDebugLog('WARN', i18n.t('debug.iceQueueAddFailed', { message: e?.message || e }));
         }
       }
     };
@@ -346,7 +347,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
       if (pc.localDescription && pc.localDescription.type === 'offer') {
         const meta = getLocalCamerasMeta();
-        addDebugLog('INFO', `Gửi signal-offer (epoch=${epoch}, tracks=${meta.length})`);
+        addDebugLog('INFO', i18n.t('debug.sendOffer', { epoch, tracks: meta.length }));
         socketRef.current?.emit('signal-offer', {
           offer: pc.localDescription,
           camerasMeta: meta,
@@ -423,12 +424,12 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
               (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') &&
               pc.connectionState === 'connecting'
             ) {
-              addDebugLog('INFO', 'ICE đã connected, DTLS đang bắt tay -> chờ thêm 6s trước khi nâng tầng TURN');
+              addDebugLog('INFO', i18n.t('debug.dtlsHandshakeWait'));
               scheduleStallWatch(6000);
               return;
             }
             requestRelayReconnect(
-              `Kẹt ở connectionState=${pc.connectionState}, ice=${pc.iceConnectionState} (stage=${stage})`
+              i18n.t('debug.stalled', { connection: pc.connectionState, ice: pc.iceConnectionState, stage })
             );
           }, delayMs);
         };
@@ -446,13 +447,13 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           const protoLabel = relayProto
             ? `${protoMatch?.[1]?.toLowerCase() || '?'} via ${String(relayProto).toLowerCase()}`
             : protoMatch?.[1]?.toLowerCase() || '?';
-          addDebugLog('INFO', `ICE local candidate: ${typeMatch?.[1] || '?'} (${protoLabel})`);
+          addDebugLog('INFO', i18n.t('debug.localCandidate', { type: typeMatch?.[1] || '?', protocol: protoLabel }));
           socketRef.current.emit('signal-ice-candidate', {
             candidate: event.candidate,
             epoch
           });
         } else if (!event.candidate) {
-          addDebugLog('INFO', `ICE gathering complete (epoch=${epoch})`);
+          addDebugLog('INFO', i18n.t('debug.gatheringComplete', { epoch }));
         }
       };
 
@@ -460,7 +461,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         if (sessionId !== pcSessionIdRef.current) return;
         addDebugLog(
           'ERR',
-          `ICE candidate error: code=${event?.errorCode}, text=${event?.errorText || ''}, url=${event?.url || ''}`
+          i18n.t('debug.candidateError', { code: event?.errorCode, text: event?.errorText || '', url: event?.url || '' })
         );
       };
 
@@ -578,7 +579,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
       pc.oniceconnectionstatechange = () => {
         if (!isCurrentSession(sessionId, epoch)) return;
         setIceConnectionState(pc.iceConnectionState);
-        addDebugLog('INFO', `ICE connection state -> ${pc.iceConnectionState} (epoch=${epoch})`);
+        addDebugLog('INFO', i18n.t('debug.iceState', { state: pc.iceConnectionState, epoch }));
 
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           localCamerasRef.current.forEach(cam => {
@@ -593,7 +594,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           if (hasTurnServerRef.current && stage !== 'relay-all') {
             requestRelayReconnect(`ICE failed (stage=${stage})`);
           } else if (!isPoliteRef.current && typeof pc.restartIce === 'function') {
-            addDebugLog('WARN', 'ICE failed (không còn tầng fallback) -> thử restartIce()');
+            addDebugLog('WARN', i18n.t('debug.iceFailedNoFallback'));
             pc.restartIce();
           }
         }
@@ -604,7 +605,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         setConnectionState(pc.connectionState);
         addDebugLog(
           pc.connectionState === 'failed' ? 'ERR' : 'INFO',
-          `Peer connectionState -> ${pc.connectionState} (epoch=${epoch}, stage=${stage})`
+          i18n.t('debug.peerState', { state: pc.connectionState, epoch, stage })
         );
         if (pc.connectionState === 'connected') {
           clearStallTimer();
@@ -657,7 +658,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
     socketInstance.on('connect', () => {
       const transport = socketInstance.io?.engine?.transport?.name || 'unknown';
-      addDebugLog('INFO', `Socket connected id=${socketInstance.id} (${transport}) -> join ${roomId}`);
+      addDebugLog('INFO', i18n.t('debug.socketConnected', { id: socketInstance.id, transport, roomId }));
       setIsConnected(true);
       socketInstance.emit('join-room', {
         roomId,
@@ -676,7 +677,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     });
 
     socketInstance.on('room-full', ({ roomId: fullRoomId, max }: { roomId: string; max: number }) => {
-      addDebugLog('ERR', `Phòng ${fullRoomId} đã đủ ${max} người (room-full)`);
+      addDebugLog('ERR', i18n.t('debug.roomFull', { roomId: fullRoomId, max }));
       setIsRoomFull(true);
     });
 
@@ -793,7 +794,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     ) => {
       enqueueSignalingTask(async () => {
         if (typeof epoch === 'number' && epoch !== activeEpochRef.current) {
-          addDebugLog('WARN', `Bỏ qua signal-offer lệch epoch (got=${epoch}, active=${activeEpochRef.current})`);
+          addDebugLog('WARN', i18n.t('debug.ignoreOfferEpoch', { got: epoch, active: activeEpochRef.current }));
           return;
         }
 
@@ -812,13 +813,13 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         const offerCollision = pc.signalingState !== 'stable';
         ignoreOfferRef.current = !isPoliteRef.current && offerCollision;
         if (ignoreOfferRef.current) {
-          addDebugLog('WARN', `Glare collision: Impolite bỏ qua Offer từ ${senderId}`);
+          addDebugLog('WARN', i18n.t('debug.glareIgnore', { senderId }));
           return;
         }
 
         addDebugLog(
           'INFO',
-          `Nhận signal-offer từ ${senderId} (epoch=${currentEpoch}, collision=${offerCollision}, metas=${camerasMeta?.length ?? 0})`
+          i18n.t('debug.receiveOffer', { senderId, epoch: currentEpoch, collision: offerCollision, metas: camerasMeta?.length ?? 0 })
         );
 
         // Đã nhận được Offer từ đối phương -> hủy thời gian nhường Polite
@@ -836,7 +837,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         if (offer.type === 'offer') {
           await pc.setLocalDescription();
           if (!isCurrentSession(sessionId, currentEpoch)) return;
-          addDebugLog('INFO', `Gửi signal-answer phản hồi về ${senderId} (epoch=${currentEpoch})`);
+          addDebugLog('INFO', i18n.t('debug.sendAnswer', { senderId, epoch: currentEpoch }));
           socketInstance.emit('signal-answer', {
             targetId: senderId,
             answer: pc.localDescription,
@@ -862,7 +863,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     socketInstance.on('signal-answer', ({ answer, camerasMeta, epoch }) => {
       enqueueSignalingTask(async () => {
         if (typeof epoch === 'number' && epoch !== activeEpochRef.current) {
-          addDebugLog('WARN', `Bỏ qua signal-answer lệch epoch (got=${epoch}, active=${activeEpochRef.current})`);
+          addDebugLog('WARN', i18n.t('debug.ignoreAnswerEpoch', { got: epoch, active: activeEpochRef.current }));
           return;
         }
 
@@ -873,7 +874,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
 
         if (camerasMeta) updateRemoteCameraMeta(camerasMeta);
         if (pc.signalingState !== 'have-local-offer') {
-          addDebugLog('WARN', `Bỏ qua signal-answer vì signalingState=${pc.signalingState}`);
+          addDebugLog('WARN', i18n.t('debug.ignoreAnswerState', { state: pc.signalingState }));
           return;
         }
 
@@ -881,7 +882,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
         await pc.setRemoteDescription(new RTCSessionDescription(answer));
         if (!isCurrentSession(sessionId, currentEpoch)) return;
 
-        addDebugLog('INFO', `Đã nhận và áp dụng signal-answer (epoch=${currentEpoch})`);
+        addDebugLog('INFO', i18n.t('debug.answerApplied', { epoch: currentEpoch }));
         await flushIceCandidateQueue(pc, currentEpoch);
 
         // Nếu người dùng vừa bật/tắt camera trong lúc đang chờ Answer -> gửi Offer nối tiếp ngay
@@ -908,7 +909,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           await pc.addIceCandidate(new RTCIceCandidate(candidate));
         } catch (err: any) {
           if (!ignoreOfferRef.current && currentEpoch === activeEpochRef.current) {
-            addDebugLog('WARN', `Lỗi nạp ICE candidate: ${err?.message || err}`);
+            addDebugLog('WARN', i18n.t('debug.iceCandidateFailed', { message: err?.message || err }));
           }
         }
       });
@@ -935,7 +936,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
           const relayConfig = buildRelayConfig(iceServersConfigRef.current.iceServers || [], nextStage);
           addDebugLog(
             'WARN',
-            `signal-reconnect-relay -> tạo lại RTCPeerConnection (epoch=${nextEpoch}, stage=${nextStage})`
+            i18n.t('debug.rebuildPc', { epoch: nextEpoch, stage: nextStage })
           );
           await setupPeerConnection(relayConfig, nextEpoch, nextStage);
         });
@@ -967,7 +968,7 @@ export function useWebRTC(roomId: string, userName: string, initialAudio: boolea
     // Đối phương rời phòng -> đóng PC hiện tại (giữ lại webcam cục bộ) và dọn trạng thái phía remote
     socketInstance.on('peer-left', ({ peerId, peerName }: { peerId: string; peerName: string }) => {
       if (peerInfoRef.current && peerId && peerInfoRef.current.peerId !== peerId) {
-        addDebugLog('WARN', `Bỏ qua peer-left cũ (${peerId}), hiện tại=${peerInfoRef.current.peerId}`);
+        addDebugLog('WARN', i18n.t('debug.ignoreOldPeerLeft', { peerId, current: peerInfoRef.current.peerId }));
         return;
       }
       addDebugLog('WARN', `peer-left: ${peerName} (${peerId})`);

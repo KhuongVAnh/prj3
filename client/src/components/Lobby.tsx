@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Video,
   VideoOff,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   AlertCircle
 } from 'lucide-react';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface LobbyProps {
   initialRoomId: string;
@@ -45,7 +47,8 @@ export const Lobby: React.FC<LobbyProps> = ({
   );
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
   const [audioLevel, setAudioLevel] = useState<number>(0);
-  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<'permission' | 'busy' | 'generic' | null>(null);
+  const { t } = useTranslation();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   // Ref giữ stream preview mới nhất để dọn sạch track kể cả bên trong event listener pagehide
@@ -81,10 +84,17 @@ export const Lobby: React.FC<LobbyProps> = ({
     if (savedName) {
       setUserName(savedName);
     } else {
-      const defaultName = `Khách_${Math.floor(1000 + Math.random() * 9000)}`;
+      const defaultName = `${t('lobby.guestPrefix')}_${Math.floor(1000 + Math.random() * 9000)}`;
       setUserName(defaultName);
     }
   }, []);
+
+  useEffect(() => {
+    setUserName(prev => {
+      const match = prev.match(/^(Khách|Guest)_(\d+)$/);
+      return match ? `${t('lobby.guestPrefix')}_${match[2]}` : prev;
+    });
+  }, [t]);
 
   useEffect(() => {
     if (initialRoomId) {
@@ -163,11 +173,11 @@ export const Lobby: React.FC<LobbyProps> = ({
           console.warn('[Lobby] Camera/mic access error:', e);
           if (!cancelled) {
             if (e?.name === 'NotAllowedError' || e?.name === 'PermissionDeniedError') {
-              setDeviceError('Trình duyệt chưa được cấp quyền sử dụng camera hoặc micro.');
+              setDeviceError('permission');
             } else if (e?.name === 'NotReadableError') {
-              setDeviceError('Camera đang được ứng dụng khác sử dụng.');
+              setDeviceError('busy');
             } else {
-              setDeviceError('Không thể truy cập thiết bị ghi hình hoặc âm thanh.');
+              setDeviceError('generic');
             }
           }
         }
@@ -205,7 +215,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   const handleJoin = (e: React.FormEvent) => {
     e.preventDefault();
     const finalRoom = roomId.trim().toLowerCase() || generateRandomRoomCode();
-    const finalName = userName.trim() || 'Khách';
+    const finalName = userName.trim() || t('lobby.guestFallback');
     localStorage.setItem('omnicam_user_name', finalName);
 
     if (previewStream) {
@@ -232,9 +242,12 @@ export const Lobby: React.FC<LobbyProps> = ({
               OmniCam
             </span>
           </div>
-          <span className="text-xs font-medium text-ink-secondary">
-            Gọi video 1-1 đa góc quay
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="hidden sm:inline text-xs font-medium text-ink-secondary">
+              {t('lobby.tagline')}
+            </span>
+            <LanguageSwitcher />
+          </div>
         </div>
       </header>
 
@@ -259,15 +272,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                   <div className="w-12 h-12 rounded-xl bg-surface border border-line-subtle flex items-center justify-center mb-3 text-ink-secondary">
                     <VideoOff className="w-5 h-5" strokeWidth={1.75} />
                   </div>
-                  <p className="text-sm font-medium text-ink-primary">Camera đang tắt</p>
+                  <p className="text-sm font-medium text-ink-primary">{t('lobby.cameraOff')}</p>
                   <p className="text-xs text-ink-secondary mt-1 max-w-xs">
-                    Bạn có thể bật lại bên dưới hoặc vào phòng chỉ với âm thanh.
+                    {t('lobby.cameraOffHint')}
                   </p>
                 </div>
               )}
 
               <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-white/90 border border-line-subtle text-xs font-medium text-ink-primary shadow-sm">
-                Xem trước camera
+                {t('lobby.preview')}
               </div>
             </div>
           </div>
@@ -275,7 +288,13 @@ export const Lobby: React.FC<LobbyProps> = ({
           {deviceError && (
             <div className="mt-3 flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>{deviceError}</span>
+              <span>
+                {deviceError === 'permission'
+                  ? t('lobby.errorPermission')
+                  : deviceError === 'busy'
+                  ? t('lobby.errorBusy')
+                  : t('lobby.errorGeneric')}
+              </span>
             </div>
           )}
 
@@ -296,7 +315,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                 ) : (
                   <MicOff className="w-4 h-4 text-red-600" strokeWidth={1.75} />
                 )}
-                <span>{isAudioEnabled ? 'Micro đang bật' : 'Micro đang tắt'}</span>
+                <span>{isAudioEnabled ? t('lobby.micOn') : t('lobby.micOff')}</span>
               </button>
 
               <button
@@ -313,13 +332,13 @@ export const Lobby: React.FC<LobbyProps> = ({
                 ) : (
                   <VideoOff className="w-4 h-4 text-red-600" strokeWidth={1.75} />
                 )}
-                <span>{isVideoEnabled ? 'Camera đang bật' : 'Camera đang tắt'}</span>
+                <span>{isVideoEnabled ? t('lobby.cameraOn') : t('lobby.cameraOff')}</span>
               </button>
             </div>
 
             {isAudioEnabled && (
               <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-surface border border-line-subtle text-xs text-ink-secondary shadow-sm">
-                <span>Tín hiệu mic</span>
+                <span>{t('lobby.micLevel')}</span>
                 <div className="w-24 h-1.5 rounded-full bg-surface-muted overflow-hidden">
                   <div
                     className="h-full bg-accent transition-all duration-75 rounded-full"
@@ -338,10 +357,10 @@ export const Lobby: React.FC<LobbyProps> = ({
         <div className="lg:col-span-5">
           <div className="p-7 sm:p-8 rounded-2xl bg-surface border border-line-subtle shadow-card">
             <h1 className="text-xl font-semibold tracking-tight text-ink-primary">
-              Tham gia phòng họp
+              {t('lobby.joinTitle')}
             </h1>
             <p className="text-sm text-ink-secondary mt-1.5 mb-6 leading-relaxed">
-              Phát đồng thời nhiều webcam, chia sẻ màn hình và bảng trắng trong cùng cuộc gọi 1-1.
+              {t('lobby.joinSubtitle')}
             </p>
 
             <form onSubmit={handleJoin} className="space-y-4">
@@ -350,7 +369,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   htmlFor="lobby-user-name"
                   className="block text-xs font-medium text-ink-primary mb-1.5"
                 >
-                  Tên hiển thị
+                  {t('lobby.displayName')}
                 </label>
                 <input
                   id="lobby-user-name"
@@ -358,7 +377,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   required
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
-                  placeholder="Ví dụ: Minh Anh"
+                  placeholder={t('lobby.displayNamePlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-line-subtle text-sm text-ink-primary placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/15 transition-colors"
                 />
               </div>
@@ -369,7 +388,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                     htmlFor="lobby-room-id"
                     className="block text-xs font-medium text-ink-primary"
                   >
-                    Mã phòng
+                    {t('lobby.roomCode')}
                   </label>
                   <button
                     type="button"
@@ -377,7 +396,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                     className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover transition-colors"
                   >
                     <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-                    <span>Tạo mã mới</span>
+                    <span>{t('lobby.newRoomCode')}</span>
                   </button>
                 </div>
                 <input
@@ -395,12 +414,12 @@ export const Lobby: React.FC<LobbyProps> = ({
                 type="submit"
                 className="w-full py-3 px-4 rounded-xl bg-accent hover:bg-accent-hover active:translate-y-[1px] text-white font-medium text-sm transition-colors mt-2 shadow-sm"
               >
-                Vào phòng
+                {t('lobby.joinRoom')}
               </button>
             </form>
 
             <p className="mt-5 pt-4 border-t border-line-subtle text-xs text-ink-muted leading-relaxed">
-              Bạn có thể bật thêm webcam phụ hoặc chia sẻ màn hình ngay sau khi vào phòng.
+              {t('lobby.afterJoinHint')}
             </p>
           </div>
         </div>

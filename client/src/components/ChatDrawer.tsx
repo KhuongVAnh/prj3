@@ -9,6 +9,7 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X, Send, MessageSquare } from 'lucide-react';
 import { ChatMessage } from '../types';
 
@@ -27,6 +28,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   currentUserId,
   onSendMessage
 }) => {
+  const { t } = useTranslation();
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -51,7 +53,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
       <div className="flex items-center justify-between px-4 py-3.5 border-b border-line-subtle bg-surface">
         <div className="flex items-center gap-2">
           <MessageSquare className="w-4 h-4 text-ink-secondary" strokeWidth={1.75} />
-          <h3 className="text-sm font-semibold text-ink-primary">Tin nhắn trong phòng</h3>
+          <h3 className="text-sm font-semibold text-ink-primary">{t('chat.title')}</h3>
           <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-surface-subtle border border-line-subtle text-ink-secondary font-mono tabular-nums">
             {messages.length}
           </span>
@@ -59,7 +61,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
-          title="Đóng tin nhắn"
+          title={t('chat.close')}
           className="p-1.5 rounded-xl text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
         >
           <X className="w-4 h-4" strokeWidth={1.75} />
@@ -71,7 +73,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-6 text-ink-muted">
             <MessageSquare className="w-7 h-7 mb-2.5 text-ink-muted" strokeWidth={1.5} />
-            <p className="text-xs text-ink-secondary">Chưa có tin nhắn nào. Hãy gửi lời chào để bắt đầu.</p>
+            <p className="text-xs text-ink-secondary">{t('chat.empty')}</p>
           </div>
         ) : (
           messages.map((msg) => {
@@ -84,7 +86,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
               >
                 <div className="flex items-center gap-2 text-[11px] text-ink-muted mb-1 px-0.5">
-                  <span className="font-medium text-ink-secondary">{isMe ? 'Bạn' : msg.senderName}</span>
+                  <span className="font-medium text-ink-secondary">{isMe ? t('chat.you') : msg.senderName}</span>
                   <span className="font-mono">{timeStr}</span>
                 </div>
                 <div
@@ -109,13 +111,13 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           type="text"
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
-          placeholder="Nhập tin nhắn..."
+          placeholder={t('chat.placeholder')}
           className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-subtle border border-line-subtle text-xs text-ink-primary placeholder:text-ink-muted focus:outline-none focus:bg-surface focus:border-accent"
         />
         <button
           type="submit"
           disabled={!inputText.trim()}
-          title="Gửi tin nhắn"
+          title={t('chat.send')}
           className="p-2.5 rounded-xl bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
         >
           <Send className="w-4 h-4" strokeWidth={1.75} />

@@ -14,6 +14,7 @@
  */
 
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Mic,
   MicOff,
@@ -70,6 +71,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
   onShareRoom,
   isSpeaking
 }) => {
+  const { t } = useTranslation();
   const hasActiveCamera = localCameras.length > 0;
   const activeCameraCount = localCameras.length;
   const isWhiteboardLockedByOther = isWhiteboardOpen && !isWhiteboardOwner;
@@ -84,7 +86,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onToggleMute}
-          title={isMuted ? 'Bật micro' : 'Tắt micro'}
+          title={isMuted ? t('controls.unmute') : t('controls.mute')}
           className={`${baseBtn} px-3 ${
             isMuted
               ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
@@ -96,14 +98,14 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           ) : (
             <Mic className="w-4 h-4 text-ink-secondary" strokeWidth={1.75} />
           )}
-          <span className="hidden md:inline">{isMuted ? 'Đang tắt mic' : 'Micro'}</span>
+          <span className="hidden md:inline">{isMuted ? t('controls.micMuted') : t('controls.mic')}</span>
         </button>
 
         {/* Primary Camera */}
         <button
           type="button"
           onClick={onTogglePrimaryCamera}
-          title={hasActiveCamera ? 'Tắt camera chính' : 'Bật camera chính'}
+          title={hasActiveCamera ? t('controls.disablePrimaryCamera') : t('controls.enablePrimaryCamera')}
           className={`${baseBtn} px-3 ${
             !hasActiveCamera
               ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
@@ -115,18 +117,18 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           ) : (
             <VideoOff className="w-4 h-4 text-red-600" strokeWidth={1.75} />
           )}
-          <span className="hidden md:inline">Camera</span>
+          <span className="hidden md:inline">{t('controls.camera')}</span>
         </button>
 
         {/* Multi-Camera Hub */}
         <button
           type="button"
           onClick={onOpenCamManager}
-          title="Quản lý nhiều camera và nguồn phát"
+          title={t('controls.manageSources')}
           className={`${baseBtn} px-3 bg-surface-subtle border-line-subtle text-ink-primary hover:bg-surface-muted`}
         >
           <Layers className="w-4 h-4 text-accent" strokeWidth={1.75} />
-          <span className="hidden sm:inline">Đa camera</span>
+          <span className="hidden sm:inline">{t('controls.multiCamera')}</span>
           <span className="px-1.5 py-0.5 rounded-md bg-surface border border-line-subtle font-mono text-[11px] tabular-nums text-ink-secondary">
             {activeCameraCount}
           </span>
@@ -138,7 +140,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onToggleScreenShare}
-          title={isScreenSharing ? 'Dừng chia sẻ màn hình' : 'Chia sẻ màn hình'}
+          title={isScreenSharing ? t('controls.stopScreenShare') : t('controls.shareScreen')}
           className={`${baseBtn} px-3 hidden sm:flex ${
             isScreenSharing
               ? 'bg-accent border-accent text-white hover:bg-accent-hover'
@@ -146,7 +148,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           }`}
         >
           <MonitorUp className="w-4 h-4" strokeWidth={1.75} />
-          <span className="hidden lg:inline">{isScreenSharing ? 'Đang chia sẻ' : 'Màn hình'}</span>
+          <span className="hidden lg:inline">{isScreenSharing ? t('controls.sharing') : t('controls.screen')}</span>
         </button>
 
         {/* Shared Whiteboard */}
@@ -156,10 +158,10 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           disabled={isWhiteboardLockedByOther}
           title={
             isWhiteboardLockedByOther
-              ? `Bảng trắng đang được mở bởi ${whiteboardOwnerName || 'đối phương'}`
+              ? t('controls.whiteboardLocked', { name: whiteboardOwnerName || t('common.peerFallback') })
               : isWhiteboardOpen
-              ? 'Đóng bảng trắng'
-              : 'Mở bảng trắng chung'
+              ? t('controls.closeWhiteboard')
+              : t('controls.openWhiteboard')
           }
           className={`${baseBtn} px-3 ${
             isWhiteboardLockedByOther
@@ -170,7 +172,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           }`}
         >
           <PenTool className="w-4 h-4" strokeWidth={1.75} />
-          <span className="hidden lg:inline">Bảng trắng</span>
+          <span className="hidden lg:inline">{t('controls.whiteboard')}</span>
           {isWhiteboardLockedByOther && (
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
           )}
@@ -180,7 +182,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onToggleChat}
-          title="Tin nhắn trong phòng"
+          title={t('controls.chat')}
           className={`${baseBtn} px-3 ${
             isChatOpen
               ? 'bg-accent border-accent text-white hover:bg-accent-hover'
@@ -188,7 +190,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
           }`}
         >
           <MessageSquare className="w-4 h-4" strokeWidth={1.75} />
-          <span className="hidden lg:inline">Tin nhắn</span>
+          <span className="hidden lg:inline">{t('controls.messages')}</span>
           {unreadCount > 0 && !isChatOpen && (
             <span className="px-1.5 py-0.5 rounded-md bg-accent text-[10px] font-mono font-semibold text-white leading-none">
               {unreadCount}
@@ -202,7 +204,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onOpenStats}
-          title="Thông số kết nối WebRTC"
+          title={t('controls.stats')}
           className={`${baseBtn} px-2.5 bg-surface-subtle border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface-muted flex`}
         >
           <Activity className="w-4 h-4" strokeWidth={1.75} />
@@ -212,7 +214,7 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onShareRoom}
-          title="Sao chép link mời"
+          title={t('controls.copyInvite')}
           className={`${baseBtn} px-2.5 bg-surface-subtle border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface-muted sm:hidden`}
         >
           <Share2 className="w-4 h-4" strokeWidth={1.75} />
@@ -222,11 +224,11 @@ export const ControlBar: React.FC<ControlBarProps> = ({
         <button
           type="button"
           onClick={onLeaveCall}
-          title="Rời phòng"
+          title={t('controls.leave')}
           className={`${baseBtn} px-3.5 bg-red-600 hover:bg-red-700 border-red-600 text-white`}
         >
           <PhoneOff className="w-4 h-4" strokeWidth={1.75} />
-          <span className="hidden sm:inline">Rời phòng</span>
+          <span className="hidden sm:inline">{t('controls.leave')}</span>
         </button>
       </div>
     </footer>

@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   PenTool,
   Pencil,
@@ -58,19 +59,29 @@ import {
 } from './whiteboardGeometry';
 import { prepareWhiteboardImage } from './whiteboardImage';
 import { WhiteboardObjects } from './WhiteboardObjects';
+import { translateWhiteboardNotice } from '../i18n/displayLabels';
 
 const PEN_COLORS = [
-  { name: 'Đen', value: '#111318' },
-  { name: 'Đỏ', value: '#dc2626' },
-  { name: 'Xanh dương', value: '#2563eb' },
-  { name: 'Xanh lá', value: '#16a34a' }
+  { nameKey: 'whiteboard.colors.black', value: '#111318' },
+  { nameKey: 'whiteboard.colors.red', value: '#dc2626' },
+  { nameKey: 'whiteboard.colors.blue', value: '#2563eb' },
+  { nameKey: 'whiteboard.colors.green', value: '#16a34a' }
 ];
 
 const STROKE_SIZES = [
-  { label: 'Mảnh', value: 0.0022, dotClass: 'w-1.5 h-1.5' },
-  { label: 'Vừa', value: 0.0042, dotClass: 'w-2.5 h-2.5' },
-  { label: 'Đậm', value: 0.0082, dotClass: 'w-3.5 h-3.5' }
+  { labelKey: 'whiteboard.sizes.thin', value: 0.0022, dotClass: 'w-1.5 h-1.5' },
+  { labelKey: 'whiteboard.sizes.medium', value: 0.0042, dotClass: 'w-2.5 h-2.5' },
+  { labelKey: 'whiteboard.sizes.thick', value: 0.0082, dotClass: 'w-3.5 h-3.5' }
 ];
+
+const NOTE_COLOR_KEYS: Record<string, string> = {
+  '#fef3c7': 'whiteboard.colors.yellow',
+  '#dbeafe': 'whiteboard.colors.blue',
+  '#dcfce7': 'whiteboard.colors.green',
+  '#fce7f3': 'whiteboard.colors.pink'
+};
+
+const FONT_SIZE_KEYS = ['whiteboard.sizes.small', 'whiteboard.sizes.medium', 'whiteboard.sizes.large'];
 
 export interface WhiteboardTileProps {
   roomId?: string;
@@ -183,6 +194,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
   className = '',
   style
 }) => {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -418,7 +430,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
       setSelectedId(id);
       setTool('image');
     } catch (error) {
-      setLocalNotice(error instanceof Error ? error.message : 'Không thêm được ảnh.');
+      setLocalNotice(error instanceof Error ? error.message : t('whiteboard.imageAddFailed'));
     }
   };
 
@@ -643,7 +655,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
   const selectedStroke = strokes.find(item => item.id === selectedId) || null;
   const showNotePalette = selectedStroke?.tool === 'note' || (tool === 'note' && selectedStroke?.tool !== 'text');
   const showTextControls = selectedStroke?.tool === 'text' || (tool === 'text' && selectedStroke?.tool !== 'note');
-  const banner = localNotice || notice;
+  const banner = localNotice || (notice ? translateWhiteboardNotice(notice, t) : notice);
 
   const chooseTool = (next: WhiteboardTool) => {
     setTool(next);
@@ -748,7 +760,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
           <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none z-20 gap-1.5">
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-[11px] font-medium text-ink-primary pointer-events-auto max-w-[calc(100%-28px)]">
               <PenTool className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-              <span className="truncate">Bảng trắng</span>
+              <span className="truncate">{t('whiteboard.title')}</span>
             </div>
             {isOwner && onCloseWhiteboard && (
               <button
@@ -757,7 +769,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                   e.stopPropagation();
                   onCloseWhiteboard();
                 }}
-                title="Đóng bảng trắng"
+                title={t('whiteboard.close')}
                 className="p-1 rounded-lg bg-surface/95 hover:bg-red-50 text-ink-secondary hover:text-red-600 border border-line-subtle shadow-sm transition-colors pointer-events-auto"
               >
                 <X className="w-3 h-3" strokeWidth={2} />
@@ -765,7 +777,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
             )}
           </div>
           <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-[10px] text-ink-secondary pointer-events-none z-20">
-            Nhấp để ghim
+            {t('whiteboard.clickToPin')}
           </div>
         </>
       ) : (
@@ -774,9 +786,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
           <div className="absolute top-2.5 sm:top-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex items-center justify-between pointer-events-none z-20 gap-2">
             <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-surface/95 border border-line-subtle shadow-sm text-xs font-medium text-ink-primary pointer-events-auto">
               <PenTool className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-              <span>Bảng trắng</span>
+              <span>{t('whiteboard.title')}</span>
               <span className="text-[11px] text-ink-secondary border-l border-line-subtle pl-2 hidden sm:inline">
-                {isOwner ? 'Bạn mở' : `Mở bởi ${ownerName || 'đối phương'}`}
+                {isOwner ? t('whiteboard.openedByYou') : t('whiteboard.openedBy', { name: ownerName || t('common.peerFallback') })}
               </span>
             </div>
 
@@ -788,7 +800,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                     e.stopPropagation();
                     onTogglePin('whiteboard');
                   }}
-                  title={isPinned ? 'Bỏ ghim' : 'Ghim bảng trắng'}
+                  title={isPinned ? t('whiteboard.unpin') : t('whiteboard.pin')}
                   className={`p-1.5 rounded-lg border shadow-sm transition-colors ${
                     isPinned
                       ? 'bg-accent border-accent text-white'
@@ -806,7 +818,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                title={isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
+                title={isFullscreen ? t('whiteboard.exitFullscreen') : t('whiteboard.fullscreen')}
                 className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface shadow-sm transition-colors"
               >
                 {isFullscreen ? (
@@ -823,7 +835,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                     e.stopPropagation();
                     onCloseWhiteboard();
                   }}
-                  title="Đóng bảng trắng"
+                  title={t('whiteboard.close')}
                   className="p-1.5 rounded-lg bg-surface/95 border border-line-subtle text-ink-secondary hover:text-red-600 hover:bg-red-50 hover:border-red-200 shadow-sm transition-colors"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -840,47 +852,47 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
             className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-1 sm:gap-1.5 px-2 py-1.5 rounded-xl bg-surface/95 border border-line-subtle shadow-dock max-w-[min(96%,760px)] max-h-[46%] overflow-y-auto"
           >
             <div className="flex items-center gap-0.5 pr-1.5 border-r border-line-subtle">
-              <button type="button" title="Bút vẽ" aria-pressed={tool === 'pen'} onClick={() => chooseTool('pen')} className={toolButtonClass(tool === 'pen')}>
+              <button type="button" title={t('whiteboard.pen')} aria-pressed={tool === 'pen'} onClick={() => chooseTool('pen')} className={toolButtonClass(tool === 'pen')}>
                 <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Tẩy" aria-pressed={tool === 'eraser'} onClick={() => chooseTool('eraser')} className={toolButtonClass(tool === 'eraser')}>
+              <button type="button" title={t('whiteboard.eraser')} aria-pressed={tool === 'eraser'} onClick={() => chooseTool('eraser')} className={toolButtonClass(tool === 'eraser')}>
                 <Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
             </div>
 
             <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
-              <button type="button" title="Đường thẳng" aria-pressed={tool === 'line'} onClick={() => chooseTool('line')} className={toolButtonClass(tool === 'line')}>
+              <button type="button" title={t('whiteboard.line')} aria-pressed={tool === 'line'} onClick={() => chooseTool('line')} className={toolButtonClass(tool === 'line')}>
                 <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Hình chữ nhật" aria-pressed={tool === 'rect'} onClick={() => chooseTool('rect')} className={toolButtonClass(tool === 'rect')}>
+              <button type="button" title={t('whiteboard.rect')} aria-pressed={tool === 'rect'} onClick={() => chooseTool('rect')} className={toolButtonClass(tool === 'rect')}>
                 <RectangleHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Hình vuông" aria-pressed={tool === 'square'} onClick={() => chooseTool('square')} className={toolButtonClass(tool === 'square')}>
+              <button type="button" title={t('whiteboard.square')} aria-pressed={tool === 'square'} onClick={() => chooseTool('square')} className={toolButtonClass(tool === 'square')}>
                 <Square className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Hình tròn" aria-pressed={tool === 'circle'} onClick={() => chooseTool('circle')} className={toolButtonClass(tool === 'circle')}>
+              <button type="button" title={t('whiteboard.circle')} aria-pressed={tool === 'circle'} onClick={() => chooseTool('circle')} className={toolButtonClass(tool === 'circle')}>
                 <Circle className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Hình elip" aria-pressed={tool === 'ellipse'} onClick={() => chooseTool('ellipse')} className={toolButtonClass(tool === 'ellipse')}>
+              <button type="button" title={t('whiteboard.ellipse')} aria-pressed={tool === 'ellipse'} onClick={() => chooseTool('ellipse')} className={toolButtonClass(tool === 'ellipse')}>
                 <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.75">
                   <ellipse cx="12" cy="12" rx="8" ry="5" />
                 </svg>
               </button>
-              <button type="button" title="Mũi tên" aria-pressed={tool === 'arrow'} onClick={() => chooseTool('arrow')} className={toolButtonClass(tool === 'arrow')}>
+              <button type="button" title={t('whiteboard.arrow')} aria-pressed={tool === 'arrow'} onClick={() => chooseTool('arrow')} className={toolButtonClass(tool === 'arrow')}>
                 <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
             </div>
 
             <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
-              <button type="button" title="Văn bản" aria-pressed={tool === 'text'} onClick={() => chooseTool('text')} className={toolButtonClass(tool === 'text')}>
+              <button type="button" title={t('whiteboard.text')} aria-pressed={tool === 'text'} onClick={() => chooseTool('text')} className={toolButtonClass(tool === 'text')}>
                 <Type className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-              <button type="button" title="Giấy ghi chú" aria-pressed={tool === 'note'} onClick={() => chooseTool('note')} className={toolButtonClass(tool === 'note')}>
+              <button type="button" title={t('whiteboard.note')} aria-pressed={tool === 'note'} onClick={() => chooseTool('note')} className={toolButtonClass(tool === 'note')}>
                 <StickyNote className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
               <button
                 type="button"
-                title="Tải ảnh lên"
+                title={t('whiteboard.uploadImage')}
                 aria-pressed={tool === 'image'}
                 onClick={() => {
                   setTool('image');
@@ -908,7 +920,11 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                 <button
                   key={c.value}
                   type="button"
-                  title={showNotePalette ? `Nền ghi chú ${c.name}` : `Màu ${c.name}`}
+                  title={
+                    showNotePalette
+                      ? t('whiteboard.noteFill', { name: t(NOTE_COLOR_KEYS[c.value] || 'whiteboard.colors.yellow') })
+                      : t('whiteboard.color', { name: t('nameKey' in c ? c.nameKey : 'whiteboard.colors.black') })
+                  }
                   onClick={() => (showNotePalette ? applyNoteFill(c.value) : applyInk(c.value))}
                   className={`w-4 h-4 rounded-full border transition-transform ${
                     (showNotePalette ? noteFill : color) === c.value
@@ -923,11 +939,11 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
             <div className="flex items-center gap-0.5 px-1 border-r border-line-subtle">
               {showTextControls || showNotePalette ? (
                 <>
-                  {FONT_SIZES.map(item => (
+                  {FONT_SIZES.map((item, index) => (
                     <button
-                      key={item.label}
+                      key={item.value}
                       type="button"
-                      title={`Cỡ chữ ${item.label}`}
+                      title={t('whiteboard.fontSize', { name: t(FONT_SIZE_KEYS[index]) })}
                       onClick={() => applyFontSize(item.value)}
                       className={`px-1.5 h-6 rounded-lg text-[10px] font-semibold transition-colors ${
                         Math.abs(fontSize - item.value) < 0.002
@@ -935,18 +951,18 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
                           : 'text-ink-secondary hover:bg-surface-muted'
                       }`}
                     >
-                      {item.label === 'Nhỏ' ? 'A' : item.label === 'Vừa' ? 'A+' : 'A++'}
+                      {index === 0 ? 'A' : index === 1 ? 'A+' : 'A++'}
                     </button>
                   ))}
                   {showTextControls && (
                     <>
-                      <button type="button" title="Căn trái" onClick={() => applyAlign('left')} className={toolButtonClass(align === 'left')}>
+                      <button type="button" title={t('whiteboard.alignLeft')} onClick={() => applyAlign('left')} className={toolButtonClass(align === 'left')}>
                         <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
-                      <button type="button" title="Căn giữa" onClick={() => applyAlign('center')} className={toolButtonClass(align === 'center')}>
+                      <button type="button" title={t('whiteboard.alignCenter')} onClick={() => applyAlign('center')} className={toolButtonClass(align === 'center')}>
                         <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
-                      <button type="button" title="Căn phải" onClick={() => applyAlign('right')} className={toolButtonClass(align === 'right')}>
+                      <button type="button" title={t('whiteboard.alignRight')} onClick={() => applyAlign('right')} className={toolButtonClass(align === 'right')}>
                         <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </>
@@ -955,9 +971,9 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
               ) : (
                 STROKE_SIZES.map(s => (
                   <button
-                    key={s.label}
+                    key={s.labelKey}
                     type="button"
-                    title={`Nét ${s.label}`}
+                    title={t('whiteboard.stroke', { name: t(s.labelKey) })}
                     onClick={() => setSize(s.value)}
                     className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors ${
                       size === s.value
@@ -973,7 +989,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
             <button
               type="button"
-              title="Hoàn tác"
+              title={t('whiteboard.undo')}
               onClick={onUndo}
               className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
             >
@@ -981,7 +997,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
             </button>
             <button
               type="button"
-              title="Làm lại"
+              title={t('whiteboard.redo')}
               onClick={onRedo}
               className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
             >
@@ -990,7 +1006,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
             <button
               type="button"
-              title={showGrid ? 'Ẩn kẻ ô' : 'Hiện nền kẻ ô ly'}
+              title={showGrid ? t('whiteboard.hideGrid') : t('whiteboard.showGrid')}
               onClick={onToggleGrid}
               className={`p-1.5 rounded-lg transition-colors ${
                 showGrid
@@ -1003,7 +1019,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
             <button
               type="button"
-              title="Xóa toàn bộ bảng trắng"
+              title={t('whiteboard.clear')}
               onClick={onClear}
               className="p-1.5 rounded-lg text-red-600 hover:bg-red-50 transition-colors"
             >
@@ -1012,7 +1028,7 @@ export const WhiteboardTile: React.FC<WhiteboardTileProps> = ({
 
             <button
               type="button"
-              title="Tải ảnh PNG"
+              title={t('whiteboard.downloadPng')}
               onClick={handleDownloadPng}
               className="p-1.5 rounded-lg text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
             >

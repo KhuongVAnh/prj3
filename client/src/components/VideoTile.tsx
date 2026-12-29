@@ -10,6 +10,7 @@
  */
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Maximize2,
   Minimize2,
@@ -23,6 +24,7 @@ import {
   Scaling
 } from 'lucide-react';
 import { CameraType, VideoQualityMode } from '../types';
+import { displayCameraLabel } from '../i18n/displayLabels';
 
 export interface VideoTileProps {
   id: string;
@@ -59,6 +61,8 @@ export const VideoTile: React.FC<VideoTileProps> = ({
   className = '',
   style
 }) => {
+  const { t } = useTranslation();
+  const displayLabel = displayCameraLabel(label, t);
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -181,7 +185,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
 
   const getResolutionTag = () => {
     if (!isLocal && !resolution) {
-      return 'Chờ khung hình';
+      return t('tile.waitingFrame');
     }
     if (qualityMode === 'low') {
       return resolution && resolution.height > 0 && resolution.height <= 540
@@ -230,7 +234,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
             <VideoOff className="w-5 h-5" strokeWidth={1.75} />
           </div>
           <span className="text-xs font-medium text-ink-secondary">
-            {isVideoActive ? 'Đang chờ nhận hình ảnh P2P...' : 'Tín hiệu camera tạm dừng'}
+            {isVideoActive ? t('tile.waitingP2P') : t('tile.cameraPaused')}
           </span>
         </div>
       )}
@@ -239,7 +243,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
         <>
           <div className="absolute top-2 left-2 right-2 flex items-center justify-between pointer-events-none z-10 gap-1.5">
             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/95 border border-line-subtle text-[11px] font-medium text-ink-primary shadow-sm pointer-events-auto max-w-[calc(100%-28px)]">
-              <span className="truncate">{label}</span>
+              <span className="truncate">{displayLabel}</span>
               <span className="text-[10px] font-mono text-ink-muted shrink-0">
                 {getResolutionTag()}
               </span>
@@ -252,7 +256,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
                   e.stopPropagation();
                   onRemove();
                 }}
-                title="Tắt nguồn này"
+                title={t('tile.stopSource')}
                 className="p-1 rounded-lg bg-white/95 hover:bg-red-50 text-ink-secondary hover:text-red-600 border border-line-subtle shadow-sm transition-colors pointer-events-auto"
               >
                 <X className="w-3 h-3" strokeWidth={2} />
@@ -273,7 +277,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
             <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/95 border border-line-subtle text-xs text-ink-primary shadow-sm pointer-events-auto max-w-[calc(100%-130px)] sm:max-w-none">
               {getBadgeIcon()}
               <span className="truncate max-w-[140px] sm:max-w-[200px] font-medium">
-                {label}
+                {displayLabel}
               </span>
               <span className="text-[11px] font-mono text-ink-secondary shrink-0 border-l border-line-subtle pl-2">
                 {getResolutionTag()}
@@ -293,7 +297,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
                   e.stopPropagation();
                   setFitMode(prev => (prev === 'contain' ? 'cover' : 'contain'));
                 }}
-                title={fitMode === 'contain' ? 'Phóng to tràn khung' : 'Hiển thị đúng tỉ lệ gốc'}
+                title={fitMode === 'contain' ? t('tile.fillFrame') : t('tile.fitOriginal')}
                 className={`p-1.5 rounded-lg border shadow-sm transition-colors ${
                   fitMode === 'cover'
                     ? 'bg-accent border-accent text-white'
@@ -310,7 +314,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
                     e.stopPropagation();
                     onTogglePin(id);
                   }}
-                  title={isPinned ? 'Bỏ ghim' : 'Ghim khung này'}
+                  title={isPinned ? t('tile.unpin') : t('tile.pin')}
                   className={`p-1.5 rounded-lg border shadow-sm transition-colors ${
                     isPinned
                       ? 'bg-accent border-accent text-white'
@@ -328,7 +332,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
               <button
                 type="button"
                 onClick={(e) => toggleFullscreen(e)}
-                title={isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
+                title={isFullscreen ? t('tile.exitFullscreen') : t('tile.fullscreen')}
                 className="p-1.5 rounded-lg bg-white/95 border border-line-subtle text-ink-secondary hover:text-ink-primary hover:bg-surface shadow-sm transition-colors"
               >
                 {isFullscreen ? (
@@ -345,7 +349,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
                     e.stopPropagation();
                     onRemove();
                   }}
-                  title="Tắt nguồn video này"
+                  title={t('tile.stopVideoSource')}
                   className="p-1.5 rounded-lg bg-white/95 border border-line-subtle text-ink-secondary hover:text-red-600 hover:bg-red-50 hover:border-red-200 shadow-sm transition-colors"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -358,7 +362,7 @@ export const VideoTile: React.FC<VideoTileProps> = ({
             <div className="absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 z-10 pointer-events-none">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-50/95 border border-red-200 text-red-700 text-xs font-medium shadow-sm">
                 <MicOff className="w-3 h-3" strokeWidth={1.75} />
-                <span>Đang tắt mic</span>
+                <span>{t('tile.micMuted')}</span>
               </div>
             </div>
           )}

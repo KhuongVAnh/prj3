@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import {
   WhiteboardObjectPatch,
@@ -52,6 +53,7 @@ function ObjectItem({
   onPatch: (id: string, patch: WhiteboardObjectPatch, mode: WhiteboardUpdateMode) => void;
   onDelete: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState(stroke.text || '');
   const draftRef = useRef(draft);
@@ -169,19 +171,19 @@ function ObjectItem({
             className={`h-6 shrink-0 flex items-center justify-between px-1.5 bg-black/5 ${
               interactive ? 'cursor-grab active:cursor-grabbing' : ''
             }`}
-            title="Kéo để di chuyển ghi chú"
+            title={t('whiteboard.dragNote')}
             onPointerDown={event => {
               select(event);
               if (interactive) startDrag(event);
             }}
           >
-            <span className="text-[10px] font-medium text-ink-secondary">Ghi chú</span>
+            <span className="text-[10px] font-medium text-ink-secondary">{t('whiteboard.noteLabel')}</span>
           </div>
           {interactive ? (
             <textarea
               ref={textRef}
               value={draft}
-              placeholder="Viết ghi chú..."
+              placeholder={t('whiteboard.notePlaceholder')}
               maxLength={4000}
               onChange={event => {
                 const next = event.target.value.slice(0, 4000);
@@ -211,7 +213,7 @@ function ObjectItem({
             <textarea
               ref={textRef}
               value={draft}
-              placeholder="Nhập văn bản..."
+              placeholder={t('whiteboard.textPlaceholder')}
               maxLength={4000}
               onChange={event => {
                 const next = event.target.value.slice(0, 4000);
@@ -253,7 +255,7 @@ function ObjectItem({
           className={`h-full w-full ${selected ? 'ring-2 ring-accent rounded-md' : ''} ${
             interactive ? 'cursor-grab active:cursor-grabbing' : ''
           }`}
-          title="Kéo để di chuyển ảnh"
+          title={t('whiteboard.dragImage')}
           onPointerDown={event => {
             select(event);
             if (interactive) startDrag(event);
@@ -261,7 +263,7 @@ function ObjectItem({
         >
           <img
             src={stroke.imageData}
-            alt="Ảnh trên bảng trắng"
+            alt={t('whiteboard.imageAlt')}
             draggable={false}
             className="w-full h-full object-fill pointer-events-none select-none rounded-md"
           />
@@ -272,7 +274,7 @@ function ObjectItem({
         <>
           <button
             type="button"
-            title="Xóa"
+            title={t('whiteboard.delete')}
             onPointerDown={event => event.stopPropagation()}
             onClick={event => {
               event.stopPropagation();
@@ -284,7 +286,7 @@ function ObjectItem({
           </button>
           <button
             type="button"
-            title={stroke.tool === 'text' ? 'Đổi độ rộng' : 'Đổi kích thước'}
+            title={stroke.tool === 'text' ? t('whiteboard.resizeWidth') : t('whiteboard.resize')}
             onPointerDown={startResize}
             className={`absolute z-10 bg-surface border border-line-strong shadow-sm ${
               stroke.tool === 'text'
@@ -295,7 +297,7 @@ function ObjectItem({
           {stroke.tool === 'text' && (
             <button
               type="button"
-              title="Kéo để di chuyển văn bản"
+              title={t('whiteboard.dragText')}
               onPointerDown={event => {
                 select(event);
                 startDrag(event);

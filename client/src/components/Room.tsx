@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useWebRTC } from '../hooks/useWebRTC';
 import { useAudioLevel } from '../hooks/useAudioLevel';
 import { VideoGrid } from './VideoGrid';
@@ -25,6 +26,7 @@ import {
   Video,
   SlidersHorizontal
 } from 'lucide-react';
+import { LanguageSwitcher } from './LanguageSwitcher';
 
 interface RoomProps {
   roomId: string;
@@ -41,6 +43,7 @@ export const Room: React.FC<RoomProps> = ({
   initialVideo,
   onLeaveRoom
 }) => {
+  const { t } = useTranslation();
   const {
     socket,
     isConnected,
@@ -228,21 +231,24 @@ export const Room: React.FC<RoomProps> = ({
 
   if (isRoomFull) {
     return (
-      <div className="min-h-[100dvh] bg-canvas flex items-center justify-center p-6">
+      <div className="min-h-[100dvh] bg-canvas flex items-center justify-center p-6 relative">
+        <div className="absolute top-4 right-4">
+          <LanguageSwitcher />
+        </div>
         <div className="max-w-md w-full p-7 rounded-2xl bg-surface border border-line-subtle shadow-card">
           <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mb-4">
             <AlertTriangle className="w-5 h-5" strokeWidth={1.75} />
           </div>
-          <h2 className="text-lg font-semibold text-ink-primary mb-1.5">Phòng đã đủ người</h2>
+          <h2 className="text-lg font-semibold text-ink-primary mb-1.5">{t('room.fullTitle')}</h2>
           <p className="text-sm text-ink-secondary mb-6 leading-relaxed">
-            Phòng họp 1-1 này hiện đã có 2 người tham gia. Vui lòng tạo mã phòng khác hoặc quay lại sảnh chờ.
+            {t('room.fullBody')}
           </p>
           <button
             type="button"
             onClick={onLeaveRoom}
             className="w-full py-2.5 px-4 rounded-xl bg-accent hover:bg-accent-hover text-white font-medium text-sm transition-colors"
           >
-            Quay lại sảnh chờ
+            {t('room.backToLobby')}
           </button>
         </div>
       </div>
@@ -274,18 +280,18 @@ export const Room: React.FC<RoomProps> = ({
             <button
               type="button"
               onClick={handleCopyLink}
-              title="Sao chép đường dẫn phòng"
+              title={t('room.copyLink')}
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-xs text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors shrink-0"
             >
               {copiedLink ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-emerald-600" strokeWidth={2} />
-                  <span className="hidden sm:inline text-emerald-700 font-medium">Đã chép</span>
+                  <span className="hidden sm:inline text-emerald-700 font-medium">{t('common.copied')}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span className="hidden sm:inline">Sao chép</span>
+                  <span className="hidden sm:inline">{t('common.copy')}</span>
                 </>
               )}
             </button>
@@ -301,7 +307,7 @@ export const Room: React.FC<RoomProps> = ({
               }`}
             />
             <span className="truncate max-w-[200px] font-medium text-ink-primary">
-              {isPeerConnected ? `Đang gọi với ${peerInfo?.peerName}` : 'Đang chờ đối phương'}
+              {isPeerConnected ? t('room.callingWith', { name: peerInfo?.peerName }) : t('room.waitingPeer')}
             </span>
           </div>
 
@@ -318,7 +324,7 @@ export const Room: React.FC<RoomProps> = ({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-subtle hover:bg-surface-muted border border-line-subtle text-xs font-medium text-ink-primary transition-colors"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-            <span className="hidden xs:inline">Nguồn phát</span>
+            <span className="hidden xs:inline">{t('room.sources')}</span>
             <span className="font-mono text-ink-secondary tabular-nums">({localCameras.length})</span>
           </button>
 
@@ -326,6 +332,8 @@ export const Room: React.FC<RoomProps> = ({
             <Users className="w-3.5 h-3.5 text-ink-muted" strokeWidth={1.75} />
             <span>{isPeerConnected ? '2/2' : '1/2'}</span>
           </div>
+
+          <LanguageSwitcher compact />
         </div>
       </header>
 
@@ -333,7 +341,7 @@ export const Room: React.FC<RoomProps> = ({
       {!isConnected && (
         <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-800 text-xs flex items-center justify-center gap-2 shrink-0 z-10">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-          <span>Mất kết nối tới máy chủ Signaling. Đang thử kết nối lại...</span>
+          <span>{t('room.signalingLost')}</span>
         </div>
       )}
 
@@ -342,9 +350,7 @@ export const Room: React.FC<RoomProps> = ({
         <div className="px-4 py-2 bg-red-50 border-b border-red-200 text-red-700 text-xs flex items-center justify-center gap-2 shrink-0 z-10 text-center">
           <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
           <span>
-            {hasTurnServer
-              ? 'Kết nối mạng P2P/TURN đang bị gián đoạn. Đang tự động thử kết nối lại...'
-              : 'Chưa nối được luồng hình ảnh qua mạng khác nhau (4G hoặc Wifi khác) do server chưa cấu hình TURN Server.'}
+            {hasTurnServer ? t('room.iceStalledTurn') : t('room.iceStalledNoTurn')}
           </span>
         </div>
       )}

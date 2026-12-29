@@ -11,6 +11,7 @@
  */
 
 import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { CameraSource } from '../types';
 import {
   X,
@@ -40,8 +41,13 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
   onToggleScreenShare,
   onRefreshDevices
 }) => {
+  const { t } = useTranslation();
   const [loadingDeviceId, setLoadingDeviceId] = useState<string | null>(null);
-  const [cameraError, setCameraError] = useState<{ deviceId: string; message: string; details?: string } | null>(null);
+  const [cameraError, setCameraError] = useState<{
+    deviceId: string;
+    kind: 'generic' | 'usb' | 'permission' | 'constraint';
+    details?: string;
+  } | null>(null);
 
   if (!isOpen) return null;
 
@@ -58,21 +64,21 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
       await onTogglePhysicalCamera(deviceId);
     } catch (err: any) {
       console.error('[CameraManagerModal] Lỗi khi bật/tắt camera:', err);
-      let message = 'Không thể bật camera này.';
-      let details = err?.message || '';
+      let kind: 'generic' | 'usb' | 'permission' | 'constraint' = 'generic';
+      let details: string | undefined = err?.message || '';
 
-      if (err?.name === 'NotReadableError' || details.includes('Could not start video source') || details.includes('xung đột phần cứng')) {
-        message = 'Xung đột phần cứng USB hoặc camera đang bị ứng dụng khác chiếm (NotReadableError).';
-        details = 'Nguyên nhân phổ biến: 1. Hai camera cùng dùng chip USB Sonix làm nghẽn băng thông USB 2.0; 2. Camera đang mở trong ứng dụng khác (Zoom, Teams, Zalo, Windows Camera). Giải pháp: Cắm camera USB sang cổng USB 3.0 (màu xanh), hoặc đóng các ứng dụng đang chiếm camera.';
+      if (err?.name === 'NotReadableError' || (details || '').includes('Could not start video source') || (details || '').includes('xung đột phần cứng') || (details || '').includes('USB hardware conflict')) {
+        kind = 'usb';
+        details = undefined;
       } else if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
-        message = 'Quyền truy cập camera bị từ chối.';
-        details = 'Vui lòng kiểm tra cài đặt quyền camera trên trình duyệt.';
+        kind = 'permission';
+        details = undefined;
       } else if (err?.name === 'OverconstrainedError') {
-        message = 'Camera không hỗ trợ độ phân giải yêu cầu (OverconstrainedError).';
-        details = 'Camera phần cứng không đáp ứng thông số phân giải hoặc khung hình.';
+        kind = 'constraint';
+        details = undefined;
       }
 
-      setCameraError({ deviceId, message, details });
+      setCameraError({ deviceId, kind, details });
     } finally {
       setLoadingDeviceId(null);
     }
@@ -85,20 +91,20 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
         <div className="flex items-center justify-between px-6 py-4 border-b border-line-subtle bg-surface">
           <div>
             <h3 className="text-base font-semibold text-ink-primary flex items-center gap-2.5">
-              <span>Quản lý nguồn video</span>
+              <span>{t('cameraManager.title')}</span>
               <span className="text-xs px-2 py-0.5 rounded-lg bg-surface-subtle border border-line-subtle text-ink-secondary font-mono font-normal tabular-nums">
-                {activeCameras.length} đang phát
+                {t('cameraManager.activeCount', { count: activeCameras.length })}
               </span>
             </h3>
             <p className="text-xs text-ink-secondary mt-0.5">
-              Bật song song nhiều webcam và luồng màn hình trong cùng cuộc gọi.
+              {t('cameraManager.subtitle')}
             </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            title="Đóng"
+            title={t('common.close')}
             className="p-1.5 rounded-xl text-ink-secondary hover:text-ink-primary hover:bg-surface-muted transition-colors"
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
@@ -112,7 +118,15 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2 font-semibold text-red-700">
                   <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                  <span>{cameraError.message}</span>
+                  <span>
+                    {cameraError.kind === 'usb'
+                      ? t('cameraManager.errorUsb')
+                      : cameraError.kind === 'permission'
+                      ? t('cameraManager.errorPermission')
+                      : cameraError.kind === 'constraint'
+                      ? t('cameraManager.errorConstraint')
+                      : t('cameraManager.errorGeneric')}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -122,9 +136,15 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              {cameraError.details && (
+              {(cameraError.kind !== 'generic' || cameraError.details) && (
                 <p className="text-red-700/90 leading-relaxed text-[11px]">
-                  {cameraError.details}
+                  {cameraError.kind === 'usb'
+                    ? t('cameraManager.errorUsbDetails')
+                    : cameraError.kind === 'permission'
+                    ? t('cameraManager.errorPermissionDetails')
+                    : cameraError.kind === 'constraint'
+                    ? t('cameraManager.errorConstraintDetails')
+                    : cameraError.details}
                 </p>
               )}
             </div>
@@ -134,7 +154,7 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-3">
               <h4 className="text-xs font-semibold text-ink-secondary">
-                Webcam phần cứng ({availableDevices.length})
+                {t('cameraManager.hardwareTitle', { count: availableDevices.length })}
               </h4>
               <button
                 type="button"
@@ -142,14 +162,14 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs text-accent hover:text-accent-hover font-medium transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Quét lại thiết bị</span>
+                <span>{t('cameraManager.rescan')}</span>
               </button>
             </div>
 
             {availableDevices.length === 0 ? (
               <div className="p-5 rounded-xl bg-surface border border-line-subtle text-center">
                 <p className="text-xs text-ink-secondary">
-                  Chưa phát hiện webcam phần cứng nào. Hãy kiểm tra kết nối USB hoặc cấp quyền truy cập cho trình duyệt.
+                  {t('cameraManager.noDevices')}
                 </p>
               </div>
             ) : (
@@ -178,15 +198,15 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="text-sm font-medium text-ink-primary flex items-center gap-2 truncate">
-                            <span className="truncate">{dev.label || `Thiết bị Camera ${idx + 1}`}</span>
+                            <span className="truncate">{dev.label || t('cameraManager.deviceFallback', { index: idx + 1 })}</span>
                             {active && (
                               <span className="text-[11px] font-medium text-accent shrink-0">
-                                Đang phát
+                                {t('cameraManager.live')}
                               </span>
                             )}
                           </div>
                           <div className="text-[11px] text-ink-muted font-mono truncate">
-                            {dev.deviceId ? `${dev.deviceId.slice(0, 22)}...` : 'Thiết bị mặc định'}
+                            {dev.deviceId ? `${dev.deviceId.slice(0, 22)}...` : t('cameraManager.defaultDevice')}
                           </div>
                         </div>
                       </div>
@@ -204,7 +224,7 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                         }`}
                       >
                         {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>{isLoading ? 'Đang bật...' : active ? 'Tắt' : 'Bật'}</span>
+                        <span>{isLoading ? t('cameraManager.starting') : active ? t('cameraManager.turnOff') : t('cameraManager.turnOn')}</span>
                       </button>
                     </div>
                   );
@@ -216,7 +236,7 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
           {/* Section 2: Screen Share */}
           <div>
             <h4 className="text-xs font-semibold text-ink-secondary mb-3">
-              Chia sẻ màn hình
+              {t('cameraManager.screenShare')}
             </h4>
 
             <div
@@ -238,13 +258,13 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                 </div>
                 <div>
                   <div className="text-sm font-medium text-ink-primary flex items-center gap-2">
-                    <span>Luồng màn hình máy tính</span>
+                    <span>{t('cameraManager.screenStream')}</span>
                     {isScreenShareActive && (
-                      <span className="text-[11px] font-medium text-accent">Đang phát</span>
+                      <span className="text-[11px] font-medium text-accent">{t('cameraManager.live')}</span>
                     )}
                   </div>
                   <p className="text-xs text-ink-secondary mt-0.5">
-                    Chia sẻ cửa sổ, tab trình duyệt hoặc toàn bộ màn hình như một khung video độc lập.
+                    {t('cameraManager.screenHint')}
                   </p>
                 </div>
               </div>
@@ -258,7 +278,7 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
                     : 'bg-surface-subtle border-line-subtle hover:bg-surface-muted text-ink-primary'
                 }`}
               >
-                {isScreenShareActive ? 'Dừng chia sẻ' : 'Chọn màn hình'}
+                {isScreenShareActive ? t('cameraManager.stopShare') : t('cameraManager.chooseScreen')}
               </button>
             </div>
           </div>
@@ -267,14 +287,14 @@ export const CameraManagerModal: React.FC<CameraManagerModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-3.5 border-t border-line-subtle bg-surface flex items-center justify-between gap-4">
           <span className="text-xs text-ink-muted">
-            Các luồng video được tự động cập nhật mà không làm gián đoạn cuộc gọi.
+            {t('cameraManager.footer')}
           </span>
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-surface-subtle hover:bg-surface-muted border border-line-subtle text-ink-primary text-xs font-medium transition-colors shrink-0"
           >
-            Đóng
+            {t('common.close')}
           </button>
         </div>
       </div>

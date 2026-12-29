@@ -13,6 +13,7 @@
  */
 
 import { CameraMeta, CameraSource, RemoteCameraStream, WebRTCStats } from '../types';
+import i18n from '../i18n';
 
 /**
  * 3 tầng đường truyền ICE/TURN của hệ thống:
@@ -352,9 +353,7 @@ export async function acquirePhysicalCameraStream(
 
         if (alreadyRunning) {
           fallbackStream.getTracks().forEach(t => t.stop());
-          const conflictErr = new Error(
-            'Trình duyệt không thể kích hoạt đồng thời camera này (xung đột phần cứng USB hoặc camera đang bị ứng dụng khác chiếm dụng).'
-          );
+          const conflictErr = new Error(i18n.t('camera.conflict'));
           conflictErr.name = 'NotReadableError';
           throw conflictErr;
         }
@@ -384,7 +383,7 @@ export async function acquirePhysicalCameraStream(
   }
 
   if (!stream) {
-    throw lastError || new Error('Không thể thu nhận luồng video từ camera.');
+    throw lastError || new Error(i18n.t('cameraManager.errorGeneric'));
   }
 
   return stream;

@@ -23,6 +23,8 @@ import {
   WhiteboardObjectPatch,
   WhiteboardUpdateMode
 } from '../types';
+import { translateWhiteboardNotice } from '../i18n/displayLabels';
+import i18n from '../i18n';
 
 const INITIAL_WHITEBOARD_STATE: WhiteboardState = {
   isOpen: false,
@@ -218,7 +220,7 @@ export function useWhiteboard(
    */
   const attachWhiteboardListeners = useCallback((socket: Socket) => {
     const showNotice = (message: string) => {
-      setWhiteboardNotice(message);
+      setWhiteboardNotice(translateWhiteboardNotice(message, i18n.t.bind(i18n)));
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       noticeTimerRef.current = setTimeout(() => setWhiteboardNotice(null), 4200);
     };
